@@ -35,7 +35,7 @@ Claude Code ──stdin JSON──▶ cpa-statusline ──JSON + rate_limits─
 1. The **active account** is the one that answered most recently. CPA updates its headers on every upstream response.
 2. That account's 5h and 7d windows go into the payload as `rate_limits`, the same shape Claude Code uses without a proxy. Every ccstatusline usage widget then works unchanged.
 3. `{{cpa:…}}` placeholders in Custom Text widgets are filled in. A widget whose value is empty disappears, along with its separator.
-4. If Claude Code does send `rate_limits` (you are not using the proxy), those are kept.
+4. If Claude Code sends its own `rate_limits` (it is talking to Anthropic directly, not through the proxy), they are kept and CPA is not queried.
 
 A render takes about 0.5 s and makes at most one local HTTP call. The slower calls to Anthropic run in a detached background process.
 
@@ -43,7 +43,7 @@ A render takes about 0.5 s and makes at most one local HTTP call. The slower cal
 
 - Node.js 22 or newer
 - CLIProxyAPI with the Management API enabled (`management.secret-key` set in `config.yaml`) and at least one Claude OAuth account
-- Windows, Linux or macOS (tested on Windows 11 and Ubuntu; not yet tested on macOS)
+- Windows, Linux or macOS (tested on Windows 11 and Ubuntu; CI also runs the tests on macOS)
 
 ## Install
 
@@ -69,12 +69,13 @@ Restart Claude Code afterwards.
 
 | Option | Meaning |
 |---|---|
-| `--key <key>` | Management key (or env `CPA_MANAGEMENT_KEY`; asked for interactively if missing) |
+| `--key <key>` | Management key. Asked for interactively if missing. A key given only through env `CPA_MANAGEMENT_KEY` is used but not saved |
 | `--base-url <url>` | CLIProxyAPI URL (default: `ANTHROPIC_BASE_URL`, then `http://127.0.0.1:8317`) |
 | `--from <file>` | ccstatusline layout to convert |
 | `--no-pool` | don't add the pool line |
 | `--install` | point Claude Code's status line at this tool |
-| `--force` | regenerate an existing layout, or save the config even if CPA is unreachable |
+| `--force` | regenerate an existing layout (the old one is backed up) |
+| `--skip-check` | save the config even if CPA can't be reached |
 
 ## Placeholders
 
@@ -129,10 +130,12 @@ Only `managementKey` is required. Caches are kept in `%LOCALAPPDATA%\cpa-statusl
 
 ## Things to know
 
-- **The active account is a best guess.** It is the account CPA used most recently. That is exact with
-  `fill-first` routing and a single client. With round-robin, or several clients sharing the pool,
-  it shows whichever account answered last.
-- **The management key** is stored in plain text in your config. It controls your whole CPA
+- **The active account is a best guess.** It is the account that most recently answered for the
+  current model, skipping accounts that have since gone into cooldown. If no account has answered yet,
+  it falls back to the highest priority. That matches `fill-first` routing with a single client.
+  With round-robin, or several clients sharing the pool, it shows whichever account answered last.
+- **The management key** is stored in plain text in your config (owner-only permissions on Linux
+  and macOS). Set `CPA_MANAGEMENT_KEY` instead to keep it off disk. The key controls your whole CPA
   instance, so keep `management.allow-remote: false` unless you need remote access, and use HTTPS if you do.
 - **ccstatusline is pinned** (`2.2.34`). The wrapper only relies on its `--config` flag, Custom Text
   widgets, and support for `rate_limits` in the payload. To upgrade, run `npm install ccstatusline@latest --save-exact`, then

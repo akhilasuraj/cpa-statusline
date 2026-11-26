@@ -8,8 +8,8 @@ export function configPath({ env = process.env, home = os.homedir() } = {}) {
     return env.CPA_STATUSLINE_CONFIG || path.join(home, '.config', 'cpa-statusline', 'config.json');
 }
 
-export function ccstatuslineSettingsDir({ home = os.homedir() } = {}) {
-    return path.join(home, '.config', 'ccstatusline');
+export function ccstatuslineSettingsDir() {
+    return path.join(os.homedir(), '.config', 'ccstatusline');
 }
 
 export function cacheDir({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
@@ -19,6 +19,7 @@ export function cacheDir({ platform = process.platform, env = process.env, home 
     return path.join(env.XDG_CACHE_HOME || path.join(home, '.cache'), 'cpa-statusline');
 }
 
-export function claudeConfigDir({ env = process.env, home = os.homedir() } = {}) {
-    return env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+/** Claude Code's user settings file (honours CLAUDE_CONFIG_DIR). */
+export function claudeSettingsPath({ env = process.env, home = os.homedir() } = {}) {
+    return path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'settings.json');
 }

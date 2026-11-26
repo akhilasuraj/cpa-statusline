@@ -18,6 +18,14 @@ export function toEpochSeconds(value) {
 
 function round1(n) { return Math.round(n * 10) / 10; }
 
+/**
+ * Name of an Anthropic unified rate-limit response header, lower-cased as stored here.
+ * window: '5h' | '7d' | null (overall); field: 'utilization' | 'reset' | 'status'.
+ */
+export function unifiedHeader(window, field) {
+    return ['anthropic-ratelimit-unified', window, field].filter(Boolean).join('-');
+}
+
 function lowerKeys(obj) {
     const out = {};
     for (const [k, v] of Object.entries(obj || {})) out[k.toLowerCase()] = v;
@@ -75,65 +83,73 @@ export function parseUsageBody(body) {
     };
 }
 
-export function windowFromSignals(signals, label) {
-    const used = num(signals?.[`anthropic-ratelimit-unified-${label}-utilization`]);
+export function windowFromSignals(signals, window) {
+    const used = num(signals?.[unifiedHeader(window, 'utilization')]);
     if (used === null) return null;
     return {
         // Headers carry a 0–1 fraction; tolerate a percentage too.
         used: used <= 1 ? round1(used * 100) : used,
-        resetsAt: toEpochSeconds(signals[`anthropic-ratelimit-unified-${label}-reset`]),
-        status: signals[`anthropic-ratelimit-unified-${label}-status`] || null
+        resetsAt: toEpochSeconds(signals[unifiedHeader(window, 'reset')]),
+        status: signals[unifiedHeader(window, 'status')] || null
     };
 }
 
-function lastSeenOf(account) {
-    return Math.max(account.observedAt || 0,
-        ...Object.values(account.modelSignals || {}).map(m => m.observedAt || 0));
+/** A window whose reset time has passed has rolled over: nothing used yet. */
+function current(window, nowSec) {
+    if (!window || window.used === null) return null;
+    if (window.resetsAt && window.resetsAt < nowSec) return { ...window, used: 0, resetsAt: null };
+    return window;
+}
+
+function canonicalModel(model) {
+    return String(model).toLowerCase().replace(/\[[^\]]*\]$/, '').trim();
+}
+
+function sameModel(a, b) {
+    const x = canonicalModel(a);
+    const y = canonicalModel(b);
+    return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`);
+}
+
+function headersFor(account, modelId) {
+    if (modelId) {
+        const key = Object.keys(account.modelSignals || {}).find(m => sameModel(m, modelId));
+        if (key && account.modelSignals[key].observedAt) return account.modelSignals[key];
+    }
+    return { observedAt: account.observedAt, signals: account.signals };
 }
 
 /**
  * Freshest view of one account's windows. Response headers (per model when CPA has them)
- * win over the usage API when they were observed after the last usage fetch.
+ * win over the usage API when they were observed after the usage data was fetched.
  */
 export function accountQuota(account, usageEntry, modelId, now = Date.now()) {
     const nowSec = now / 1000;
-    const modelHeaders = modelId && account.modelSignals?.[modelId];
-    const headers = modelHeaders && modelHeaders.observedAt
-        ? modelHeaders
-        : { observedAt: account.observedAt, signals: account.signals };
+    const headers = headersFor(account, modelId);
     const api = usageEntry?.data || null;
     const headersNewer = Boolean(headers.observedAt) && (!usageEntry?.at || headers.observedAt >= usageEntry.at);
 
-    const pick = (label, apiKey) => {
-        const fromHeaders = windowFromSignals(headers.signals, label);
-        const fromApi = api?.[apiKey] && api[apiKey].used !== null ? api[apiKey] : null;
-        let w = (headersNewer && fromHeaders) || fromApi || fromHeaders;
-        if (!w) return null;
-        w = { ...w };
-        if (w.resetsAt && w.resetsAt < nowSec) { w.used = 0; w.resetsAt = null; }  // window rolled over
-        return w;
+    const pick = (window, apiKey) => {
+        const fromHeaders = windowFromSignals(headers.signals, window);
+        const fromApi = api?.[apiKey]?.used != null ? api[apiKey] : null;
+        return current((headersNewer && fromHeaders) || fromApi || fromHeaders, nowSec);
     };
 
     return {
         fiveHour: pick('5h', 'fiveHour'),
         sevenDay: pick('7d', 'sevenDay'),
-        sevenDayOpus: api?.sevenDayOpus ?? null,
-        sevenDaySonnet: api?.sevenDaySonnet ?? null,
+        sevenDayOpus: current(api?.sevenDayOpus, nowSec),
+        sevenDaySonnet: current(api?.sevenDaySonnet, nowSec),
         extra: api?.extra ?? null,
-        overageStatus: headers.signals?.['anthropic-ratelimit-unified-overage-status'] || null,
-        lastSeen: lastSeenOf(account)
+        overageStatus: headers.signals?.[unifiedHeader('overage', 'status')] || null,
+        lastSeen: headers.observedAt || 0
     };
-}
-
-function sameModel(a, b) {
-    const x = String(a).toLowerCase();
-    const y = String(b).toLowerCase();
-    return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`);
 }
 
 /**
  * CPA reports cooldowns as {scope: "credential"|"model", model_key, reason, retry_at,
- * remaining_seconds}. A model-scoped one only matters for the model in use.
+ * remaining_seconds}. A model-scoped one only matters for that model, so without a model
+ * it does not make the whole account unavailable.
  */
 export function isCoolingDown(account, modelId = null, now = Date.now()) {
     if (account.unavailable) return true;
@@ -143,7 +159,7 @@ export function isCoolingDown(account, modelId = null, now = Date.now()) {
         const remaining = num(c.remaining_seconds);
         const running = Number.isFinite(retryAt) ? retryAt > now : (remaining === null || remaining > 0);
         if (!running) return false;
-        if (c.scope === 'model' && c.model_key && modelId) return sameModel(c.model_key, modelId);
+        if (c.scope === 'model') return Boolean(modelId && c.model_key && sameModel(c.model_key, modelId));
         return true;
     });
 }
@@ -157,30 +173,37 @@ export function shortNames(accounts) {
     });
 }
 
+function mostRecent(rows) {
+    let best = null;
+    for (const r of rows) if (r.quota.lastSeen && (!best || r.quota.lastSeen > best.quota.lastSeen)) best = r;
+    return best;
+}
+
+function highestPriority(rows) {
+    // CPA's selectors prefer the highest priority; fill-first then takes the first of those.
+    return rows.reduce((best, r) => (!best || r.account.priority > best.account.priority ? r : best), null);
+}
+
 /**
- * The account that answered most recently is the one the session is (almost certainly)
- * using: CPA refreshes these headers on every upstream response.
+ * Guess the account serving this session. CPA refreshes the rate-limit headers on every
+ * upstream response, so the account (for this model) that answered last is the best
+ * signal, unless it has since gone into cooldown, in which case CPA has moved on.
  */
 export function buildState(accounts, usage, modelId, now = Date.now()) {
-    const enabled = accounts.filter(a => !a.disabled);
-    const rows = enabled.map(a => ({ account: a, quota: accountQuota(a, usage?.[a.id], modelId, now) }));
-    let active = null;
-    for (const r of rows) {
-        if (r.quota.lastSeen && (!active || r.quota.lastSeen > active.quota.lastSeen)) active = r;
-    }
-    if (!active) active = rows.slice().sort((x, y) => y.account.priority - x.account.priority)[0] || null;
+    const rows = accounts.filter(a => !a.disabled)
+        .map(a => ({ account: a, quota: accountQuota(a, usage?.[a.id], modelId, now) }));
+    const available = rows.filter(r => !isCoolingDown(r.account, modelId, now));
+    const active = mostRecent(available) || highestPriority(available) || mostRecent(rows) || highestPriority(rows);
     return { rows, active, modelId };
 }
 
 export function rateLimitsFor(state) {
     const q = state?.active?.quota;
     if (!q) return null;
-    const period = w => (w && w.used !== null ? { used_percentage: w.used, resets_at: w.resetsAt } : undefined);
     const out = {};
     for (const [key, w] of [['five_hour', q.fiveHour], ['seven_day', q.sevenDay],
         ['seven_day_opus', q.sevenDayOpus], ['seven_day_sonnet', q.sevenDaySonnet]]) {
-        const p = period(w);
-        if (p) out[key] = p;
+        if (w && w.used !== null) out[key] = { used_percentage: w.used, resets_at: w.resetsAt };
     }
     return Object.keys(out).length ? out : null;
 }
@@ -193,13 +216,23 @@ export function money(minor, currency) {
 }
 
 export function accountMark(row, state, now = Date.now()) {
-    if (row === state.active) return '●';
     if (row.account.status === 'error') return '✕';
     if (isCoolingDown(row.account, state.modelId, now)) return '⏸';
-    return '○';
+    return row === state.active ? '●' : '○';
 }
 
-/** Values for the {{cpa:*}} placeholders. Empty strings make the widget disappear. */
+function overageText(quota) {
+    if (quota.extra) {
+        const { enabled, limit, used, currency, spendLimitReached } = quota.extra;
+        if (!enabled) return 'Overage Left: off';
+        if (limit === null) return `Overage Used: ${money(used, currency)}`;
+        return `Overage Left: ${money(Math.max(0, limit - (used || 0)), currency)}${spendLimitReached ? ' (cap hit)' : ''}`;
+    }
+    if (quota.overageStatus) return `Overage: ${quota.overageStatus === 'rejected' ? 'off' : quota.overageStatus}`;
+    return '';
+}
+
+/** Values for the {{cpa:*}} placeholders (see PLACEHOLDERS in layout.mjs). Empty strings hide the widget. */
 export function placeholderValues(state, meta = {}, now = Date.now()) {
     const values = { account: '', overage: '', pool: '', accounts: '' };
     if (!state?.active) {
@@ -208,16 +241,7 @@ export function placeholderValues(state, meta = {}, now = Date.now()) {
     }
     const { account, quota } = state.active;
     values.account = `Account: ${account.email}${meta.stale ? ' ~' : ''}`;
-
-    if (quota.extra) {
-        const { enabled, limit, used, currency, spendLimitReached } = quota.extra;
-        if (!enabled) values.overage = 'Overage Left: off';
-        else if (limit === null) values.overage = `Overage Used: ${money(used, currency)}`;
-        else values.overage = `Overage Left: ${money(Math.max(0, limit - (used || 0)), currency)}${spendLimitReached ? ' (cap hit)' : ''}`;
-    } else if (quota.overageStatus) {
-        values.overage = `Overage: ${quota.overageStatus === 'rejected' ? 'off' : quota.overageStatus}`;
-    }
-
+    values.overage = overageText(quota);
     const names = shortNames(state.rows.map(r => r.account));
     const parts = state.rows.map((r, i) =>
         `${accountMark(r, state, now)} ${names[i]} ${pct(r.quota.fiveHour?.used)}/${pct(r.quota.sevenDay?.used)}`);

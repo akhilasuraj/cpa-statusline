@@ -9,6 +9,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { acquireRefreshLock, cachePaths, loadConfig, refreshUsage, releaseRefreshLock } from '../src/cpa.mjs';
+
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CLI = path.join(ROOT, 'cpa-statusline.mjs');
 const KEY = 'test-management-key';
@@ -30,7 +32,7 @@ const fixture = (name) => {
     return text;
 };
 
-let server; let baseUrl; let home; let hits;
+let server; let baseUrl; let home; let hits; let failUsage = false;
 
 function run(args, { input = '', env = {} } = {}) {
     return new Promise((resolve) => {
@@ -64,6 +66,7 @@ before(async () => {
             res.setHeader('Content-Type', 'application/json');
             if (req.method === 'GET' && req.url === '/v0/management/auth-files') { res.end(fixture('auth-files.json')); return; }
             if (req.method === 'POST' && req.url === '/v0/management/api-call') {
+                if (failUsage) { res.end(JSON.stringify({ status_code: 500, body: 'upstream error' })); return; }
                 res.end(JSON.stringify({ status_code: 200, body: fixture('usage-body.json') }));
                 return;
             }
@@ -116,6 +119,9 @@ describe('cli', () => {
         const claude = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
         assert.match(claude.statusLine.command, /cpa-statusline\.mjs"$/);
         assert.equal(claude.model, 'opus');
+        if (process.platform !== 'win32') {
+            assert.equal(fs.statSync(path.join(home, '.config', 'cpa-statusline', 'config.json')).mode & 0o777, 0o600);
+        }
         assert.ok(fs.readdirSync(path.join(home, '.claude')).some(f => f.startsWith('settings.json.bak-')));
     });
 
@@ -157,11 +163,82 @@ describe('cli', () => {
         assert.match(r.plain, /CPA: offline/);
     });
 
+    it('does not query CPA when Claude Code already sends rate_limits', async () => {
+        const withLimits = JSON.parse(payload);
+        withLimits.rate_limits = { five_hour: { used_percentage: 5, resets_at: nowSec + 600 } };
+        const before = hits.length;
+        await run([], { input: JSON.stringify(withLimits), env: { CPA_STATUSLINE_CACHE_DIR: path.join(home, 'cache-direct') } });
+        assert.equal(hits.length, before);
+    });
+
+    it('survives input that is JSON but not an object', async () => {
+        for (const input of ['"x"', '[1,2]', 'null', 'not json']) {
+            const r = await run([], { input });
+            assert.equal(r.code, 0);
+            assert.doesNotMatch(r.stdout, /TypeError|Cannot (create|read|set) propert/, input);
+        }
+    });
+
+    it('setup does not persist a key that only came from CPA_MANAGEMENT_KEY', async () => {
+        const configFile = path.join(home, 'env-only', 'config.json');
+        const r = await run(['setup', '--base-url', baseUrl], { env: { CPA_MANAGEMENT_KEY: KEY, CPA_STATUSLINE_CONFIG: configFile } });
+        assert.equal(r.code, 0, r.stderr);
+        assert.deepEqual(JSON.parse(fs.readFileSync(configFile, 'utf8')), { baseUrl });
+    });
+
+    it('setup --force alone does not save an unreachable CPA; --skip-check does', async () => {
+        const configFile = path.join(home, 'offline', 'config.json');
+        const env = { CPA_STATUSLINE_CONFIG: configFile };
+        const forced = await run(['setup', '--key', KEY, '--base-url', 'http://127.0.0.1:9', '--force'], { env });
+        assert.equal(forced.code, 1);
+        assert.equal(fs.existsSync(configFile), false);
+        const skipped = await run(['setup', '--key', KEY, '--base-url', 'http://127.0.0.1:9', '--skip-check'], { env });
+        assert.equal(skipped.code, 0, skipped.stderr);
+        assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).managementKey, KEY);
+    });
+
     it('demo renders without touching the network', async () => {
         const before = hits.length;
         const r = await run(['demo']);
         assert.equal(r.code, 0, r.stderr);
         assert.match(r.plain, /Account: work@example\.com/);
         assert.equal(hits.length, before);
+    });
+});
+
+describe('cache', () => {
+    const cfgFor = dir => loadConfig({
+        CPA_STATUSLINE_CONFIG: path.join(home, 'none.json'), CPA_STATUSLINE_CACHE_DIR: dir,
+        CPA_MANAGEMENT_KEY: KEY, ANTHROPIC_BASE_URL: baseUrl
+    });
+
+    it('a failed usage fetch keeps the old data and its timestamp, and other entries', async () => {
+        const cfg = cfgFor(path.join(home, 'cache-fail'));
+        fs.mkdirSync(cfg.cacheDir, { recursive: true });
+        const old = { at: 1000, checkedAt: 1000, data: { fiveHour: { used: 12, resetsAt: null } } };
+        fs.writeFileSync(cachePaths(cfg).usage, JSON.stringify({ aaaa000000000003: old, unrelated: { at: 5 } }));
+        failUsage = true;
+        try {
+            const { usage } = await refreshUsage(cfg);
+            assert.equal(usage.aaaa000000000003.at, 1000);
+            assert.deepEqual(usage.aaaa000000000003.data, old.data);
+            assert.match(usage.aaaa000000000003.error, /usage HTTP 500/);
+            assert.ok(usage.aaaa000000000003.checkedAt > Date.now() - 60_000);
+            assert.deepEqual(usage.unrelated, { at: 5 });
+        } finally {
+            failUsage = false;
+        }
+    });
+
+    it('the refresh lock is exclusive and recovers when abandoned', () => {
+        const cfg = cfgFor(path.join(home, 'cache-lock'));
+        assert.equal(acquireRefreshLock(cfg), true);
+        assert.equal(acquireRefreshLock(cfg), false);
+        const old = new Date(Date.now() - 5 * 60_000);
+        fs.utimesSync(cachePaths(cfg).refreshLock, old, old);
+        assert.equal(acquireRefreshLock(cfg), true);
+        releaseRefreshLock(cfg);
+        assert.equal(acquireRefreshLock(cfg), true);
+        releaseRefreshLock(cfg);
     });
 });

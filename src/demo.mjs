@@ -1,16 +1,16 @@
 // Fake pool used by `cpa-statusline demo` (README screenshot) — no real accounts involved.
 
-import { normalizeAccount } from './quota.mjs';
+import { normalizeAccount, unifiedHeader } from './quota.mjs';
 
 export function demoData(now = Date.now()) {
     const sec = Math.round(now / 1000);
     const seen = new Date(now - 20_000).toISOString();
     const headers = (five, seven, fiveReset, sevenReset) => ({
-        'Anthropic-Ratelimit-Unified-5h-Utilization': String(five),
-        'Anthropic-Ratelimit-Unified-5h-Reset': String(sec + fiveReset),
-        'Anthropic-Ratelimit-Unified-7d-Utilization': String(seven),
-        'Anthropic-Ratelimit-Unified-7d-Reset': String(sec + sevenReset),
-        'Anthropic-Ratelimit-Unified-Overage-Status': 'rejected'
+        [unifiedHeader('5h', 'utilization')]: String(five),
+        [unifiedHeader('5h', 'reset')]: String(sec + fiveReset),
+        [unifiedHeader('7d', 'utilization')]: String(seven),
+        [unifiedHeader('7d', 'reset')]: String(sec + sevenReset),
+        [unifiedHeader('overage', 'status')]: 'rejected'
     });
     const raw = [
         { auth_index: 'a1', email: 'work@example.com', provider: 'claude', status: 'active',

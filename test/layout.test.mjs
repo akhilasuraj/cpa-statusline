@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { convertLayout, defaultLayout, materializeSettings } from '../src/layout.mjs';
+import { convertLayout, defaultLayout, materializeSettings, writeMaterializedSettings } from '../src/layout.mjs';
 import { cacheDir } from '../src/paths.mjs';
 
 const sep = id => ({ id, type: 'separator' });
@@ -34,6 +37,26 @@ describe('materializeSettings', () => {
         const out = materializeSettings(input, {});
         assert.deepEqual(out.lines, [[text('t', 'hello')]]);
         assert.equal(input.lines[0].length, 3);
+    });
+
+    it('treats flex separators like separators and stops merges into dropped widgets', () => {
+        const input = { lines: [[{ id: 'm', type: 'model', merge: true }, text('a', '{{cpa:account}}'),
+            { id: 'f', type: 'flex-separator' }, text('o', '{{cpa:overage}}'), { id: 'f2', type: 'flex-separator' }, { id: 'c', type: 'session-cost' }]] };
+        const out = materializeSettings(input, {});
+        assert.deepEqual(out.lines[0].map(i => i.id), ['m', 'f2', 'c']);
+        assert.equal(out.lines[0][0].merge, false);
+    });
+
+    it('writes a stable content-hashed file per set of values', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cpa-layout-'));
+        try {
+            const a = writeMaterializedSettings(dir, settings, { account: 'A' });
+            assert.equal(writeMaterializedSettings(dir, settings, { account: 'A' }), a);
+            assert.notEqual(writeMaterializedSettings(dir, settings, { account: 'B' }), a);
+            assert.equal(JSON.parse(fs.readFileSync(a, 'utf8')).lines[0][2].customText, 'A');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 
     it('never returns zero lines', () => {
@@ -79,6 +102,7 @@ describe('convertLayout', () => {
     it('produces a default layout that uses every placeholder', () => {
         const json = JSON.stringify(defaultLayout());
         for (const p of ['account', 'overage', 'pool']) assert.ok(json.includes(`{{cpa:${p}}}`));
+        assert.ok(json.includes('"session-name"'));
     });
 });
 

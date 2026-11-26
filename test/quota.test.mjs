@@ -74,6 +74,19 @@ describe('accountQuota', () => {
         assert.equal(q.lastSeen, 0);
     });
 
+    it('matches per-model headers despite context suffixes', () => {
+        assert.equal(accountQuota(third, null, 'claude-sonnet-5[1m]', NOW).fiveHour.used, 27);
+    });
+
+    it('reports when the current model was last seen, not any model', () => {
+        assert.equal(accountQuota(third, null, 'claude-sonnet-5', NOW).lastSeen, Date.parse('2026-11-25T18:13:09Z'));
+    });
+
+    it('rolls over the per-model weekly windows too', () => {
+        const q = accountQuota(third, { at: 0, data: usageBody }, null, (1795723200 + 1) * 1000);
+        assert.deepEqual([q.sevenDaySonnet.used, q.sevenDaySonnet.resetsAt], [0, null]);
+    });
+
     it('zeroes a window whose reset time has passed', () => {
         const later = 1795640400 * 1000 + 1000;
         const q = accountQuota(third, null, null, later);
@@ -88,7 +101,9 @@ describe('isCoolingDown', () => {
     it('applies a model-scoped cooldown only to that model', () => {
         assert.equal(isCoolingDown(second, 'claude-opus-5-5', NOW), true);
         assert.equal(isCoolingDown(second, 'claude-sonnet-5', NOW), false);
-        assert.equal(isCoolingDown(second, null, NOW), true);
+        assert.equal(isCoolingDown(second, null, NOW), false, 'no model → not account-wide');
+        assert.equal(isCoolingDown(second, 'claude-opus-5-5[1m]', NOW), true, 'suffixes are ignored');
+        assert.equal(isCoolingDown(second, 'CLAUDE-OPUS-5-5', NOW), true);
     });
 
     it('ignores expired cooldowns', () => {
@@ -109,6 +124,15 @@ describe('buildState', () => {
         const state = buildState(accounts, {}, 'claude-opus-5-5', NOW);
         assert.equal(state.active.account.email, 'third@example.com');
         assert.equal(state.rows.length, 3);
+    });
+
+    it('moves on from an account that went into cooldown after answering', () => {
+        const coolingThird = accounts.map(a => (a.email === 'third@example.com'
+            ? { ...a, cooldowns: [{ scope: 'credential', retry_at: '2026-11-25T19:00:00Z' }] } : a));
+        const state = buildState(coolingThird, {}, 'claude-sonnet-5', NOW);
+        assert.equal(state.active.account.email, 'first@other.org');
+        const allCooling = coolingThird.map(a => ({ ...a, unavailable: true }));
+        assert.equal(buildState(allCooling, {}, null, NOW).active.account.email, 'third@example.com');
     });
 
     it('falls back to the highest priority when nothing has been seen', () => {
