@@ -47,13 +47,36 @@ A render takes about 0.5 s and makes at most one local HTTP call. The slower cal
 
 ## Install
 
+**Global install (recommended).** Claude Code runs the status line command on every repaint, so
+it should start fast:
+
+```sh
+npm install -g cpa-statusline
+cpa-statusline setup --install   # asks for the management key; sets "command": "cpa-statusline"
+cpa-statusline doctor
+```
+
+Update later with `npm install -g cpa-statusline@latest`.
+
+**No install, with npx.** Like ccstatusline's `npx -y ccstatusline@latest`:
+
+```sh
+npx -y cpa-statusline@latest setup --install   # sets "command": "npx -y cpa-statusline@latest"
+```
+
+This always runs the latest version, but npx adds a second or more to every repaint.
+
+**From a git checkout:**
+
 ```sh
 git clone https://github.com/akhilasuraj/cpa-statusline.git
 cd cpa-statusline
 npm install
-node cpa-statusline.mjs setup --install   # asks for the management key
+node cpa-statusline.mjs setup --install   # sets "command": "node \"<path>/cpa-statusline.mjs\""
 node cpa-statusline.mjs doctor
 ```
+
+`setup --install` writes the command that matches how you ran it.
 
 To keep the key off disk, set `CPA_MANAGEMENT_KEY` in your environment instead of typing it
 (and avoid `--key <key>`, which ends up in your shell history).

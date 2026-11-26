@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 
 import { convertLayout, defaultLayout, materializeSettings, writeMaterializedSettings } from '../src/layout.mjs';
 import { expandHome } from '../src/files.mjs';
-import { cacheDir } from '../src/paths.mjs';
+import { cacheDir, statusLineCommand } from '../src/paths.mjs';
 
 const sep = id => ({ id, type: 'separator' });
 const text = (id, customText) => ({ id, type: 'custom-text', customText });
@@ -136,5 +136,18 @@ describe('expandHome', () => {
         assert.equal(expandHome('/x/~/y', '/h'), '/x/~/y');
         assert.equal(expandHome('~user/x', '/h'), '~user/x');
         assert.equal(expandHome(null, '/h'), null);
+    });
+});
+
+describe('statusLineCommand', () => {
+    it('matches how the script was started', () => {
+        assert.equal(statusLineCommand(String.raw`C:\Users\u\AppData\Local\npm-cache\_npx\1a2b\node_modules\cpa-statusline\cpa-statusline.mjs`),
+            'npx -y cpa-statusline@latest');
+        assert.equal(statusLineCommand('/usr/lib/node_modules/cpa-statusline/cpa-statusline.mjs', { globalRoot: '/usr/lib/node_modules' }),
+            'cpa-statusline');
+        assert.equal(statusLineCommand(String.raw`C:\nvm\node_modules\cpa-statusline\cpa-statusline.mjs`, { globalRoot: String.raw`c:\nvm\node_modules\\` }),
+            'cpa-statusline');
+        assert.equal(statusLineCommand(String.raw`C:\src\cpa-statusline\cpa-statusline.mjs`, { globalRoot: '/usr/lib/node_modules' }),
+            'node "C:/src/cpa-statusline/cpa-statusline.mjs"');
     });
 });

@@ -23,3 +23,16 @@ export function cacheDir({ platform = process.platform, env = process.env, home 
 export function claudeSettingsPath({ env = process.env, home = os.homedir() } = {}) {
     return path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'settings.json');
 }
+
+/**
+ * The statusLine command for Claude Code, depending on how this script was started:
+ * through npx (its cache is temporary, so run npx again), from a global npm install
+ * (the `cpa-statusline` bin is on PATH), or from a git checkout (run the file).
+ */
+export function statusLineCommand(script, { globalRoot = null } = {}) {
+    const p = script.replace(/\\/g, '/');
+    if (/\/_npx\/[^/]+\/node_modules\/cpa-statusline\//.test(p)) return 'npx -y cpa-statusline@latest';
+    const root = globalRoot?.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (root && p.toLowerCase().startsWith(`${root.toLowerCase()}/cpa-statusline/`)) return 'cpa-statusline';
+    return `node "${p}"`;
+}

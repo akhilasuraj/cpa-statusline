@@ -15,13 +15,12 @@ import {
 import { demoData } from './src/demo.mjs';
 import { backupFile, errorText, inspectJson, readJson, writeJsonAtomic } from './src/files.mjs';
 import { convertLayout, defaultLayout, hasPoolLine, writeMaterializedSettings } from './src/layout.mjs';
-import { ccstatuslineSettingsDir, claudeSettingsPath } from './src/paths.mjs';
+import { ccstatuslineSettingsDir, claudeSettingsPath, statusLineCommand } from './src/paths.mjs';
 import {
     WINDOWS, accountMark, buildState, isCoolingDown, money, pct, placeholderValues, rateLimitsFor
 } from './src/quota.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url);
-const HERE = path.dirname(SCRIPT);
 
 const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -30,8 +29,16 @@ function modelIdOf(payload) {
     return typeof m === 'string' ? m : m?.id || null;
 }
 
+/** The ccstatusline this package depends on, wherever npm put it (nested, hoisted or in the npx cache). */
 function ccstatuslinePath(cfg) {
-    return cfg.ccstatuslineScript || path.join(HERE, 'node_modules', 'ccstatusline', 'dist', 'ccstatusline.js');
+    if (cfg.ccstatuslineScript) return cfg.ccstatuslineScript;
+    try { return fileURLToPath(import.meta.resolve('ccstatusline')); } catch { return 'ccstatusline (not installed — run npm install)'; }
+}
+
+/** npm's global node_modules, to tell a global install apart from a checkout. Only used by setup. */
+function npmGlobalRoot() {
+    const r = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32', windowsHide: true, timeout: 15000 });
+    return r.status === 0 ? r.stdout.trim() : null;
 }
 
 /** Claude Code only sends rate_limits when it talks to Anthropic directly, i.e. not via CPA. */
@@ -231,7 +238,7 @@ async function setup(args) {
     }
 
     // 3. Claude Code
-    const command = `node "${SCRIPT.replace(/\\/g, '/')}"`;
+    const command = statusLineCommand(SCRIPT, { globalRoot: npmGlobalRoot() });
     const settingsFile = claudeSettingsPath();
     if (flags.install) {
         const current = inspectJson(settingsFile);
