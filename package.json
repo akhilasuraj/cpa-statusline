@@ -10,7 +10,7 @@
     "demo": "node cpa-statusline.mjs demo",
     "doctor": "node cpa-statusline.mjs doctor"
   },
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22" },
   "keywords": ["claude-code", "statusline", "ccstatusline", "cliproxyapi", "cli-proxy-api"],
   "license": "MIT",
   "dependencies": { "ccstatusline": "2.2.34" }

@@ -41,7 +41,7 @@ A render takes about 0.5 s and makes at most one local HTTP call. The slower cal
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 22 or newer
 - CLIProxyAPI with the Management API enabled (`management.secret-key` set in `config.yaml`) and at least one Claude OAuth account
 - Windows, Linux or macOS (tested on Windows 11 and Ubuntu; not yet tested on macOS)
 
