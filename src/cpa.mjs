@@ -5,11 +5,14 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { errorText, expandHome, readJson, writeJsonAtomic } from './files.mjs';
 import { cacheDir, ccstatuslineSettingsDir, configPath } from './paths.mjs';
 import { parseAuthFiles, parseUsageBody } from './quota.mjs';
 
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:8317';
+const PROVIDER = 'claude';           // the quota logic is specific to Anthropic accounts
 const STALE_LOCK_MS = 60_000;
+const LOCKED_FLAG = '--locked';      // passed to the detached `refresh` that inherits the lock
 
 const DEFAULTS = {
     baseUrl: null,                 // falls back to ANTHROPIC_BASE_URL, then DEFAULT_BASE_URL
@@ -17,26 +20,9 @@ const DEFAULTS = {
     ccstatuslineSettings: null,    // defaults to ~/.config/ccstatusline/settings-cpa.json
     ccstatuslineScript: null,      // defaults to the copy installed with this tool
     authFilesTtlSeconds: 10,
-    usageTtlSeconds: 120,
-    requestTimeoutMs: 1500,
-    provider: 'claude'
+    usageTtlSeconds: 300,
+    requestTimeoutMs: 1500
 };
-
-export function errorText(error) {
-    return String(error?.message || error);
-}
-
-export function readJson(file, fallback = null) {
-    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
-}
-
-/** Write via a temp file + rename so readers never see half a file. `mode` applies on POSIX. */
-export function writeJsonAtomic(file, value, { pretty = false, mode } = {}) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(value, null, pretty ? 2 : 0) + (pretty ? '\n' : ''), mode ? { mode } : undefined);
-    fs.renameSync(tmp, file);
-}
 
 export function normalizeBaseUrl(url) {
     return String(url).trim().replace(/\/+$/, '').replace(/\/v1$/, '');
@@ -50,12 +36,13 @@ export function withConnection(cfg, baseUrl, managementKey) {
 
 export function loadConfig(env = process.env) {
     const file = configPath({ env });
-    const saved = readJson(file, {}) || {};
+    const saved = readJson(file, {});
     const cfg = withConnection({ ...DEFAULTS, ...saved },
         saved.baseUrl || env.ANTHROPIC_BASE_URL || DEFAULT_BASE_URL,
         env.CPA_MANAGEMENT_KEY || saved.managementKey);
     cfg.configFile = file;
-    cfg.ccstatuslineSettings ||= path.join(ccstatuslineSettingsDir(), 'settings-cpa.json');
+    cfg.ccstatuslineSettings = expandHome(cfg.ccstatuslineSettings) || path.join(ccstatuslineSettingsDir(), 'settings-cpa.json');
+    cfg.ccstatuslineScript = expandHome(cfg.ccstatuslineScript);
     cfg.cacheDir = cacheDir({ env });
     return cfg;
 }
@@ -74,7 +61,7 @@ function isFresh(entry, ttlSeconds, now = Date.now()) {
     return typeof checkedAt === 'number' && now - checkedAt < ttlSeconds * 1000;
 }
 
-export async function management(cfg, method, route, body) {
+export async function managementRequest(cfg, method, route, body) {
     const res = await fetch(`${cfg.managementUrl}${route}`, {
         method,
         headers: {
@@ -88,12 +75,18 @@ export async function management(cfg, method, route, body) {
     return res.json();
 }
 
+/** The Claude accounts in CPA, straight from the Management API. */
+export async function fetchAccounts(cfg) {
+    const fetchedAt = Date.now();
+    return parseAuthFiles(await managementRequest(cfg, 'GET', '/auth-files'), PROVIDER, fetchedAt);
+}
+
 export async function getAccounts(cfg, { maxAgeSeconds = cfg.authFilesTtlSeconds } = {}) {
     const file = cachePaths(cfg).authFiles;
     const cached = readJson(file);
     if (isFresh(cached, maxAgeSeconds)) return { accounts: cached.accounts, stale: false };
     try {
-        const accounts = parseAuthFiles(await management(cfg, 'GET', '/auth-files'), cfg.provider);
+        const accounts = await fetchAccounts(cfg);
         writeJsonAtomic(file, { at: Date.now(), accounts });
         return { accounts, stale: false };
     } catch (error) {
@@ -103,12 +96,12 @@ export async function getAccounts(cfg, { maxAgeSeconds = cfg.authFilesTtlSeconds
 }
 
 export function readUsage(cfg) {
-    return readJson(cachePaths(cfg).usage, {}) || {};
+    return readJson(cachePaths(cfg).usage, {});
 }
 
 /** Anthropic's /api/oauth/usage for one account, fetched by CPA with that account's token. */
 async function fetchUsage(cfg, account) {
-    const res = await management(cfg, 'POST', '/api-call', {
+    const res = await managementRequest(cfg, 'POST', '/api-call', {
         auth_index: account.id,
         method: 'GET',
         url: 'https://api.anthropic.com/api/oauth/usage',
@@ -152,7 +145,11 @@ export async function refreshUsage(cfg, { force = false } = {}) {
     return { accounts, usage };
 }
 
-/** Take the refresh lock atomically; a lock older than a minute is considered abandoned. */
+/**
+ * Take the refresh lock atomically. An abandoned lock (older than a minute) is first
+ * renamed away: only one process can win that rename, so two processes finding the same
+ * stale lock can't both end up holding a new one.
+ */
 export function acquireRefreshLock(cfg) {
     const lock = cachePaths(cfg).refreshLock;
     fs.mkdirSync(cfg.cacheDir, { recursive: true });
@@ -164,7 +161,9 @@ export function acquireRefreshLock(cfg) {
             if (error.code !== 'EEXIST') return false;
             try {
                 if (Date.now() - fs.statSync(lock).mtimeMs < STALE_LOCK_MS) return false;
-                fs.rmSync(lock, { force: true });
+                const grave = `${lock}.${process.pid}.stale`;
+                fs.renameSync(lock, grave);
+                fs.rmSync(grave, { force: true });
             } catch { return false; }
         }
     }
@@ -175,15 +174,25 @@ export function releaseRefreshLock(cfg) {
     fs.rmSync(cachePaths(cfg).refreshLock, { force: true });
 }
 
-/** Start `<script> refresh --locked` detached when any account's usage data is due. */
+/** Start a detached `<script> refresh --locked` when any account's usage data is due. */
 export function kickBackgroundRefresh(cfg, accounts, usage, script) {
     const due = accounts.some(a => !a.disabled && !isFresh(usage[a.id], cfg.usageTtlSeconds));
     if (!due || !acquireRefreshLock(cfg)) return;
     try {
-        spawn(process.execPath, [script, 'refresh', '--locked'], {
+        spawn(process.execPath, [script, 'refresh', LOCKED_FLAG], {
             detached: true, stdio: 'ignore', windowsHide: true, env: process.env
         }).unref();
     } catch {
         releaseRefreshLock(cfg);
     }
+}
+
+/**
+ * The `refresh` command. The background refresh is started with the lock already held;
+ * a manual run takes it if it can, and otherwise runs anyway without touching someone
+ * else's lock.
+ */
+export async function runRefreshCommand(cfg, args) {
+    const ownsLock = args.includes(LOCKED_FLAG) || acquireRefreshLock(cfg);
+    try { await refreshUsage(cfg); } finally { if (ownsLock) releaseRefreshLock(cfg); }
 }

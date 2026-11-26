@@ -19,6 +19,20 @@ export function toEpochSeconds(value) {
 function round1(n) { return Math.round(n * 10) / 10; }
 
 /**
+ * The usage windows this tool knows, in one place:
+ *  key          – field name in a quota object
+ *  usageField   – bucket in Anthropic's /api/oauth/usage body (and in Claude Code's rate_limits)
+ *  limitKind    – entry kind in the usage body's newer `limits` list, used as a fallback
+ *  header       – window name in the anthropic-ratelimit-unified-* response headers
+ */
+export const WINDOWS = [
+    { key: 'fiveHour', usageField: 'five_hour', limitKind: 'session', header: '5h', label: '5h' },
+    { key: 'sevenDay', usageField: 'seven_day', limitKind: 'weekly_all', header: '7d', label: '7d' },
+    { key: 'sevenDayOpus', usageField: 'seven_day_opus', label: '7d opus' },
+    { key: 'sevenDaySonnet', usageField: 'seven_day_sonnet', label: '7d sonnet' }
+];
+
+/**
  * Name of an Anthropic unified rate-limit response header, lower-cased as stored here.
  * window: '5h' | '7d' | null (overall); field: 'utilization' | 'reset' | 'status'.
  */
@@ -32,8 +46,16 @@ function lowerKeys(obj) {
     return out;
 }
 
+/** Give every cooldown an absolute retry_at, so cached data can't keep it alive forever. */
+function normalizeCooldown(c, fetchedAt) {
+    if (!c || typeof c !== 'object') return null;
+    if (Number.isFinite(Date.parse(c.retry_at ?? ''))) return c;
+    const remaining = num(c.remaining_seconds);
+    return remaining === null ? c : { ...c, retry_at: new Date(fetchedAt + remaining * 1000).toISOString() };
+}
+
 /** One entry of GET /v0/management/auth-files → the fields this tool uses. */
-export function normalizeAccount(raw) {
+export function normalizeAccount(raw, fetchedAt = Date.now()) {
     const modelSignals = {};
     for (const [model, q] of Object.entries(raw.model_quotas || {})) {
         modelSignals[model] = { observedAt: Date.parse(q?.observed_at) || 0, signals: lowerKeys(q?.signals) };
@@ -47,7 +69,7 @@ export function normalizeAccount(raw) {
         status: raw.status || '',
         statusMessage: raw.status_message || '',
         priority: num(raw.priority) ?? 0,
-        cooldowns: Array.isArray(raw.cooldowns) ? raw.cooldowns : [],
+        cooldowns: (Array.isArray(raw.cooldowns) ? raw.cooldowns : []).map(c => normalizeCooldown(c, fetchedAt)).filter(Boolean),
         observedAt: Date.parse(raw.quota?.observed_at) || 0,
         signals: lowerKeys(raw.quota?.signals),
         modelSignals
@@ -55,24 +77,28 @@ export function normalizeAccount(raw) {
 }
 
 /** GET /auth-files response → normalized accounts of one provider. */
-export function parseAuthFiles(data, provider = 'claude') {
+export function parseAuthFiles(data, provider = 'claude', fetchedAt = Date.now()) {
     const files = Array.isArray(data) ? data : (data?.files || []);
     return files
         .filter(f => f && (f.provider || f.type) === provider && f.auth_index)
-        .map(normalizeAccount);
+        .map(raw => normalizeAccount(raw, fetchedAt));
 }
 
 /** Body of Anthropic's /api/oauth/usage (as relayed by POST /api-call). */
 export function parseUsageBody(body) {
-    const win = w => (w && typeof w === 'object' && num(w.utilization) !== null)
+    const bucket = w => (w && typeof w === 'object' && num(w.utilization) !== null)
         ? { used: num(w.utilization), resetsAt: toEpochSeconds(w.resets_at) }
         : null;
+    const limits = Array.isArray(body?.limits) ? body.limits : [];
+    const fromLimits = (kind) => {
+        const l = kind && limits.find(x => x?.kind === kind && num(x.percent) !== null);
+        return l ? { used: num(l.percent), resetsAt: toEpochSeconds(l.resets_at) } : null;
+    };
     const extra = body?.extra_usage || {};
+    const windows = {};
+    for (const w of WINDOWS) windows[w.key] = bucket(body?.[w.usageField]) || fromLimits(w.limitKind);
     return {
-        fiveHour: win(body?.five_hour),
-        sevenDay: win(body?.seven_day),
-        sevenDayOpus: win(body?.seven_day_opus),
-        sevenDaySonnet: win(body?.seven_day_sonnet),
+        ...windows,
         extra: {
             enabled: extra.is_enabled === true,
             limit: num(extra.monthly_limit),           // minor units (cents)
@@ -87,22 +113,23 @@ export function windowFromSignals(signals, window) {
     const used = num(signals?.[unifiedHeader(window, 'utilization')]);
     if (used === null) return null;
     return {
-        // Headers carry a 0–1 fraction; tolerate a percentage too.
+        // Anthropic sends a 0–1 fraction; a value above 1 can only be a percentage.
         used: used <= 1 ? round1(used * 100) : used,
         resetsAt: toEpochSeconds(signals[unifiedHeader(window, 'reset')]),
         status: signals[unifiedHeader(window, 'status')] || null
     };
 }
 
-/** A window whose reset time has passed has rolled over: nothing used yet. */
-function current(window, nowSec) {
+/** The window as of now: one whose reset time has passed has rolled over, nothing used yet. */
+function windowAsOf(window, nowSec) {
     if (!window || window.used === null) return null;
     if (window.resetsAt && window.resetsAt < nowSec) return { ...window, used: 0, resetsAt: null };
     return window;
 }
 
+/** 'Claude-Opus-4-5-20251101[1m]' → 'claude-opus-4-5' */
 function canonicalModel(model) {
-    return String(model).toLowerCase().replace(/\[[^\]]*\]$/, '').trim();
+    return String(model).toLowerCase().trim().replace(/\[[^\]]*\]$/, '').replace(/-\d{8}$/, '');
 }
 
 function sameModel(a, b) {
@@ -111,7 +138,8 @@ function sameModel(a, b) {
     return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`);
 }
 
-function headersFor(account, modelId) {
+/** {observedAt, signals} of the newest response headers for this model (or any model). */
+function headerSnapshot(account, modelId) {
     if (modelId) {
         const key = Object.keys(account.modelSignals || {}).find(m => sameModel(m, modelId));
         if (key && account.modelSignals[key].observedAt) return account.modelSignals[key];
@@ -125,21 +153,18 @@ function headersFor(account, modelId) {
  */
 export function accountQuota(account, usageEntry, modelId, now = Date.now()) {
     const nowSec = now / 1000;
-    const headers = headersFor(account, modelId);
+    const headers = headerSnapshot(account, modelId);
     const api = usageEntry?.data || null;
     const headersNewer = Boolean(headers.observedAt) && (!usageEntry?.at || headers.observedAt >= usageEntry.at);
 
-    const pick = (window, apiKey) => {
-        const fromHeaders = windowFromSignals(headers.signals, window);
-        const fromApi = api?.[apiKey]?.used != null ? api[apiKey] : null;
-        return current((headersNewer && fromHeaders) || fromApi || fromHeaders, nowSec);
-    };
-
+    const windows = {};
+    for (const w of WINDOWS) {
+        const fromHeaders = w.header ? windowFromSignals(headers.signals, w.header) : null;
+        const fromApi = api?.[w.key]?.used != null ? api[w.key] : null;
+        windows[w.key] = windowAsOf((headersNewer && fromHeaders) || fromApi || fromHeaders, nowSec);
+    }
     return {
-        fiveHour: pick('5h', 'fiveHour'),
-        sevenDay: pick('7d', 'sevenDay'),
-        sevenDayOpus: current(api?.sevenDayOpus, nowSec),
-        sevenDaySonnet: current(api?.sevenDaySonnet, nowSec),
+        ...windows,
         extra: api?.extra ?? null,
         overageStatus: headers.signals?.[unifiedHeader('overage', 'status')] || null,
         lastSeen: headers.observedAt || 0
@@ -192,7 +217,7 @@ function highestPriority(rows) {
 export function buildState(accounts, usage, modelId, now = Date.now()) {
     const rows = accounts.filter(a => !a.disabled)
         .map(a => ({ account: a, quota: accountQuota(a, usage?.[a.id], modelId, now) }));
-    const available = rows.filter(r => !isCoolingDown(r.account, modelId, now));
+    const available = rows.filter(r => r.account.status !== 'error' && !isCoolingDown(r.account, modelId, now));
     const active = mostRecent(available) || highestPriority(available) || mostRecent(rows) || highestPriority(rows);
     return { rows, active, modelId };
 }
@@ -201,9 +226,9 @@ export function rateLimitsFor(state) {
     const q = state?.active?.quota;
     if (!q) return null;
     const out = {};
-    for (const [key, w] of [['five_hour', q.fiveHour], ['seven_day', q.sevenDay],
-        ['seven_day_opus', q.sevenDayOpus], ['seven_day_sonnet', q.sevenDaySonnet]]) {
-        if (w && w.used !== null) out[key] = { used_percentage: w.used, resets_at: w.resetsAt };
+    for (const { key, usageField } of WINDOWS) {
+        const w = q[key];
+        if (w && w.used !== null) out[usageField] = { used_percentage: w.used, resets_at: w.resetsAt };
     }
     return Object.keys(out).length ? out : null;
 }

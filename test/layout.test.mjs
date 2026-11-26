@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { convertLayout, defaultLayout, materializeSettings, writeMaterializedSettings } from '../src/layout.mjs';
+import { expandHome } from '../src/files.mjs';
 import { cacheDir } from '../src/paths.mjs';
 
 const sep = id => ({ id, type: 'separator' });
@@ -45,6 +46,17 @@ describe('materializeSettings', () => {
         const out = materializeSettings(input, {});
         assert.deepEqual(out.lines[0].map(i => i.id), ['m', 'f2', 'c']);
         assert.equal(out.lines[0][0].merge, false);
+    });
+
+    it('keeps the separator of a dropped widget that was merged into the next one', () => {
+        const input = { lines: [[{ id: 'm', type: 'model' }, sep('s'), { ...text('a', '{{cpa:account}}'), merge: true }, { id: 'c', type: 'session-cost' }]] };
+        assert.deepEqual(materializeSettings(input, {}).lines[0].map(i => i.id), ['m', 's', 'c']);
+    });
+
+    it('drops a widget with text around placeholders that are all empty', () => {
+        const input = { lines: [[{ id: 'm', type: 'model' }, sep('s'), text('a', 'Acct: {{cpa:account}}')]] };
+        assert.deepEqual(materializeSettings(input, {}).lines[0].map(i => i.id), ['m']);
+        assert.equal(materializeSettings(input, { account: 'x' }).lines[0][2].customText, 'Acct: x');
     });
 
     it('writes a stable content-hashed file per set of values', () => {
@@ -114,5 +126,15 @@ describe('cacheDir', () => {
         assert.match(cacheDir({ platform: 'linux', env: { XDG_CACHE_HOME: '/x' }, home }), /^[\\/]x[\\/]cpa-statusline$/);
         assert.match(cacheDir({ platform: 'linux', env: {}, home }), /\.cache[\\/]cpa-statusline$/);
         assert.equal(cacheDir({ platform: 'linux', env: { CPA_STATUSLINE_CACHE_DIR: '/c' }, home }), '/c');
+    });
+});
+
+describe('expandHome', () => {
+    it('expands a leading ~ only', () => {
+        assert.equal(expandHome('~/a/b.json', '/h'), path.join('/h', 'a/b.json'));
+        assert.equal(expandHome('~', '/h'), path.join('/h'));
+        assert.equal(expandHome('/x/~/y', '/h'), '/x/~/y');
+        assert.equal(expandHome('~user/x', '/h'), '~user/x');
+        assert.equal(expandHome(null, '/h'), null);
     });
 });

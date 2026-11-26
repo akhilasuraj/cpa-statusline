@@ -7,7 +7,12 @@ import path from 'node:path';
 
 export const PLACEHOLDERS = ['account', 'overage', 'pool', 'accounts'];
 export const placeholder = name => `{{cpa:${name}}}`;
-const PLACEHOLDER_RE = /\{\{cpa:([a-z]+)\}\}/g;
+const placeholderPattern = () => /\{\{cpa:([a-z]+)\}\}/g;
+
+/** A ccstatusline Custom Text widget showing one placeholder. */
+function placeholderWidget(id, name, color) {
+    return { id, type: 'custom-text', customText: placeholder(name), color };
+}
 
 /** Widgets that cannot work behind CPA, mapped to the placeholder that replaces them. */
 const REPLACED_WIDGETS = {
@@ -22,19 +27,17 @@ const REPLACED_WIDGETS = {
 
 const isSeparator = item => item?.type === 'separator' || item?.type === 'flex-separator';
 
-function hasPlaceholder(item) {
-    return item.type === 'custom-text' && typeof item.customText === 'string' && item.customText.includes('{{cpa:');
-}
-
 function placeholdersIn(item) {
-    return hasPlaceholder(item) ? [...item.customText.matchAll(PLACEHOLDER_RE)].map(m => m[1]) : [];
+    if (item?.type !== 'custom-text' || typeof item.customText !== 'string') return [];
+    return [...item.customText.matchAll(placeholderPattern())].map(m => m[1]);
 }
 
 /**
  * Rebuild every line of a layout. `visit(item)` returns the item to keep (possibly
- * replaced) or null to drop it; a dropped widget takes the separator before it along,
- * and a widget merged into it stops merging. Leading/trailing/doubled separators and
- * empty lines are removed.
+ * replaced) or null to drop it. A dropped widget takes the separator before it along,
+ * unless it was merged into the next widget (then that separator now belongs to the
+ * next one); a widget merged into a dropped one stops merging. Leading, trailing and
+ * doubled separators and empty lines are removed.
  */
 function rewriteLines(settings, visit) {
     const copy = structuredClone(settings);
@@ -43,8 +46,9 @@ function rewriteLines(settings, visit) {
         for (const item of line) {
             const kept = visit(item);
             if (kept) { out.push(kept); continue; }
-            if (isSeparator(out.at(-1))) out.pop();
-            if (out.at(-1)?.merge) out[out.length - 1] = { ...out.at(-1), merge: false };
+            if (!item.merge && isSeparator(out.at(-1))) out.pop();
+            const prev = out.at(-1);
+            if (prev?.merge && !isSeparator(prev)) out[out.length - 1] = { ...prev, merge: false };
         }
         while (isSeparator(out[0])) out.shift();
         while (isSeparator(out.at(-1))) out.pop();
@@ -53,12 +57,16 @@ function rewriteLines(settings, visit) {
     return copy;
 }
 
-/** Replace {{cpa:*}} in custom-text widgets; drop widgets that end up empty. */
+/**
+ * Replace {{cpa:*}} in custom-text widgets. A widget whose placeholders are all empty is
+ * dropped, even if it has text around them (e.g. "Acct: {{cpa:account}}").
+ */
 export function materializeSettings(settings, values) {
     const copy = rewriteLines(settings, (item) => {
-        if (!hasPlaceholder(item)) return item;
-        const text = item.customText.replace(PLACEHOLDER_RE, (_, key) => values[key] ?? '').trim();
-        return text ? { ...item, customText: text } : null;
+        const keys = placeholdersIn(item);
+        if (keys.length === 0) return item;
+        if (keys.every(key => !values[key])) return null;
+        return { ...item, customText: item.customText.replace(placeholderPattern(), (_, key) => values[key] ?? '').trim() };
     });
     if (copy.lines.length === 0) copy.lines = [[]];
     return copy;
@@ -87,8 +95,6 @@ export function writeMaterializedSettings(dir, settings, values) {
     return file;
 }
 
-const text = (id, name, color) => ({ id, type: 'custom-text', customText: placeholder(name), color });
-
 /** A sensible layout for people without an existing ccstatusline config. */
 export function defaultLayout() {
     let n = 0;
@@ -103,14 +109,14 @@ export function defaultLayout() {
                 { id: id(), type: 'session-name', color: 'cyan' }],
             [{ id: id(), type: 'current-working-dir', color: 'brightGreen' }, sep(),
                 { id: id(), type: 'git-branch', color: 'cyan' }, sep(),
-                text(id(), 'account', 'blue'), sep(),
-                text(id(), 'overage', 'green')],
+                placeholderWidget(id(), 'account', 'blue'), sep(),
+                placeholderWidget(id(), 'overage', 'green')],
             [{ id: id(), type: 'reset-timer', color: 'brightCyan' }, sep(),
                 { id: id(), type: 'session-usage', color: 'brightMagenta' }, sep(),
                 { id: id(), type: 'weekly-reset-timer', color: 'yellow' }, sep(),
                 { id: id(), type: 'weekly-usage', color: 'brightYellow' }, sep(),
                 { id: id(), type: 'session-cost', color: 'green' }],
-            [text(id(), 'pool', 'brightBlack')]
+            [placeholderWidget(id(), 'pool', 'brightBlack')]
         ]
     };
 }
@@ -132,10 +138,10 @@ export function convertLayout(settings, { pool = true } = {}) {
         }
         used.add(swap.placeholder);
         changes.push(`${item.type} → ${placeholder(swap.placeholder)}`);
-        return { ...item, type: 'custom-text', customText: placeholder(swap.placeholder), color: item.color || swap.color };
+        return { ...item, ...placeholderWidget(item.id, swap.placeholder, item.color || swap.color) };
     });
     if (pool && !used.has('pool')) {
-        copy.lines.push([text('cpa-pool', 'pool', 'brightBlack')]);
+        copy.lines.push([placeholderWidget('cpa-pool', 'pool', 'brightBlack')]);
         changes.push(`added pool line ${placeholder('pool')}`);
     }
     return { settings: copy, changes };

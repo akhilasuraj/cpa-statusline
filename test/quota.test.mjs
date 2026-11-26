@@ -43,6 +43,14 @@ describe('time and header parsing', () => {
         assert.equal(windowFromSignals({}, '5h'), null);
     });
 
+    it('parseUsageBody falls back to the limits list', () => {
+        const body = { limits: [{ kind: 'session', percent: 12, resets_at: 1795640400 }, { kind: 'weekly_all', percent: 3 }] };
+        const parsed = parseUsageBody(body);
+        assert.deepEqual(parsed.fiveHour, { used: 12, resetsAt: 1795640400 });
+        assert.deepEqual(parsed.sevenDay, { used: 3, resetsAt: null });
+        assert.equal(parsed.sevenDayOpus, null);
+    });
+
     it('parseUsageBody reads windows and extra usage', () => {
         assert.deepEqual(usageBody.fiveHour, { used: 33, resetsAt: 1795640400 });
         assert.equal(usageBody.sevenDayOpus, null);
@@ -74,8 +82,9 @@ describe('accountQuota', () => {
         assert.equal(q.lastSeen, 0);
     });
 
-    it('matches per-model headers despite context suffixes', () => {
+    it('matches per-model headers despite context and date suffixes', () => {
         assert.equal(accountQuota(third, null, 'claude-sonnet-5[1m]', NOW).fiveHour.used, 27);
+        assert.equal(accountQuota(third, null, 'claude-sonnet-5-20261001', NOW).fiveHour.used, 27);
     });
 
     it('reports when the current model was last seen, not any model', () => {
@@ -117,6 +126,13 @@ describe('isCoolingDown', () => {
         assert.equal(isCoolingDown({ ...base, unavailable: true }, 'x', NOW), true);
         assert.equal(isCoolingDown(base, 'x', NOW), false);
     });
+
+    it('expires a cooldown that only had remaining_seconds once that time has passed', () => {
+        const raw = { auth_index: 'z', provider: 'claude', cooldowns: [{ scope: 'credential', remaining_seconds: 60 }] };
+        const [account] = parseAuthFiles([raw], 'claude', NOW);
+        assert.equal(isCoolingDown(account, null, NOW + 30_000), true);
+        assert.equal(isCoolingDown(account, null, NOW + 61_000), false);
+    });
 });
 
 describe('buildState', () => {
@@ -133,6 +149,11 @@ describe('buildState', () => {
         assert.equal(state.active.account.email, 'first@other.org');
         const allCooling = coolingThird.map(a => ({ ...a, unavailable: true }));
         assert.equal(buildState(allCooling, {}, null, NOW).active.account.email, 'third@example.com');
+    });
+
+    it('does not pick an account in error state while another is usable', () => {
+        const erroring = accounts.map(a => (a.email === 'third@example.com' ? { ...a, status: 'error' } : a));
+        assert.notEqual(buildState(erroring, {}, 'claude-sonnet-5', NOW).active.account.email, 'third@example.com');
     });
 
     it('falls back to the highest priority when nothing has been seen', () => {

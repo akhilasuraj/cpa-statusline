@@ -26,7 +26,7 @@ Claude Code ──stdin JSON──▶ cpa-statusline ──JSON + rate_limits─
                                  ├─ GET  /v0/management/auth-files   (cached 10 s)
                                  │    every account's latest anthropic-ratelimit-unified-* headers,
                                  │    per model, plus cooldowns
-                                 └─ POST /v0/management/api-call     (background, every 120 s)
+                                 └─ POST /v0/management/api-call     (background, every 300 s)
                                       Anthropic's /api/oauth/usage, called by CPA with each
                                       account's own token: extra usage, Opus/Sonnet weekly,
                                       quotas of idle accounts
@@ -51,9 +51,12 @@ A render takes about 0.5 s and makes at most one local HTTP call. The slower cal
 git clone https://github.com/akhilasuraj/cpa-statusline.git
 cd cpa-statusline
 npm install
-node cpa-statusline.mjs setup --key <management-key> --install
+node cpa-statusline.mjs setup --install   # asks for the management key
 node cpa-statusline.mjs doctor
 ```
+
+To keep the key off disk, set `CPA_MANAGEMENT_KEY` in your environment instead of typing it
+(and avoid `--key <key>`, which ends up in your shell history).
 
 `setup`:
 
@@ -61,15 +64,17 @@ node cpa-statusline.mjs doctor
 2. converts your current ccstatusline layout (`~/.config/ccstatusline/settings.json`) into
    `~/.config/ccstatusline/settings-cpa.json`, replacing the widgets that need OAuth credentials
    and adding the pool line. If you have no layout, it uses a sensible default. Your original
-   file is not changed.
-3. with `--install`, sets `statusLine` in `~/.claude/settings.json` (a backup is written first).
+   file is not changed. `settings-cpa.json` is a copy: after changing your original layout,
+   re-run `setup --force` (or edit `settings-cpa.json` directly, see below).
+3. with `--install`, sets `statusLine` in `~/.claude/settings.json` (a backup is written first;
+   a file that is not valid JSON is left alone).
    Without it, `setup` prints the snippet to paste in yourself.
 
-Restart Claude Code afterwards.
+Running `setup` again only rewrites files that would change. Restart Claude Code afterwards.
 
 | Option | Meaning |
 |---|---|
-| `--key <key>` | Management key. Asked for interactively if missing. A key given only through env `CPA_MANAGEMENT_KEY` is used but not saved |
+| `--key <key>` | Management key. Better: let `setup` prompt for it, or set env `CPA_MANAGEMENT_KEY` (used but not saved) |
 | `--base-url <url>` | CLIProxyAPI URL (default: `ANTHROPIC_BASE_URL`, then `http://127.0.0.1:8317`) |
 | `--from <file>` | ccstatusline layout to convert |
 | `--no-pool` | don't add the pool line |
@@ -119,19 +124,18 @@ node cpa-statusline.mjs refresh         # refresh the usage cache now
   "managementKey": "…",
   "ccstatuslineSettings": "~/.config/ccstatusline/settings-cpa.json",
   "authFilesTtlSeconds": 10,
-  "usageTtlSeconds": 120,
-  "requestTimeoutMs": 1500,
-  "provider": "claude"
+  "usageTtlSeconds": 300,
+  "requestTimeoutMs": 1500
 }
 ```
 
-Only `managementKey` is required. Caches are kept in `%LOCALAPPDATA%\cpa-statusline`,
+Only `managementKey` is required; paths may start with `~`. Caches are kept in `%LOCALAPPDATA%\cpa-statusline`,
 `~/Library/Caches/cpa-statusline` or `$XDG_CACHE_HOME/cpa-statusline` (override with `CPA_STATUSLINE_CACHE_DIR`).
 
 ## Things to know
 
 - **The active account is a best guess.** It is the account that most recently answered for the
-  current model, skipping accounts that have since gone into cooldown. If no account has answered yet,
+  current model, skipping accounts that have since gone into cooldown or into an error state. If no account has answered yet,
   it falls back to the highest priority. That matches `fill-first` routing with a single client.
   With round-robin, or several clients sharing the pool, it shows whichever account answered last.
 - **The management key** is stored in plain text in your config (owner-only permissions on Linux

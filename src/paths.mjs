@@ -8,8 +8,8 @@ export function configPath({ env = process.env, home = os.homedir() } = {}) {
     return env.CPA_STATUSLINE_CONFIG || path.join(home, '.config', 'cpa-statusline', 'config.json');
 }
 
-export function ccstatuslineSettingsDir() {
-    return path.join(os.homedir(), '.config', 'ccstatusline');
+export function ccstatuslineSettingsDir({ home = os.homedir() } = {}) {
+    return path.join(home, '.config', 'ccstatusline');
 }
 
 export function cacheDir({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {

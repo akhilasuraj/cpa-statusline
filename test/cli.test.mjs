@@ -110,7 +110,7 @@ describe('cli', () => {
 
         const r = await run(['setup', '--key', KEY, '--base-url', baseUrl, '--install']);
         assert.equal(r.code, 0, r.stderr);
-        assert.match(r.stdout, /4 claude account/);
+        assert.match(r.stdout, /4 Claude account/);
 
         const config = JSON.parse(fs.readFileSync(path.join(home, '.config', 'cpa-statusline', 'config.json'), 'utf8'));
         assert.deepEqual(config, { baseUrl, managementKey: KEY });
@@ -123,6 +123,34 @@ describe('cli', () => {
             assert.equal(fs.statSync(path.join(home, '.config', 'cpa-statusline', 'config.json')).mode & 0o777, 0o600);
         }
         assert.ok(fs.readdirSync(path.join(home, '.claude')).some(f => f.startsWith('settings.json.bak-')));
+    });
+
+    it('setup run again changes nothing and makes no new backups', async () => {
+        const backups = () => [path.join(home, '.claude'), path.join(home, '.config', 'cpa-statusline')]
+            .flatMap(dir => fs.readdirSync(dir).filter(f => f.includes('.bak-')));
+        const count = backups().length;
+        const r = await run(['setup', '--key', KEY, '--base-url', baseUrl, '--install', '--force']);
+        assert.equal(r.code, 0, r.stderr);
+        assert.match(r.stdout, /unchanged/);
+        assert.equal(backups().length, count);
+    });
+
+    it('setup --install refuses to overwrite a settings.json it cannot parse', async () => {
+        const claudeDir = path.join(home, 'broken-claude');
+        fs.mkdirSync(claudeDir, { recursive: true });
+        const settingsFile = path.join(claudeDir, 'settings.json');
+        fs.writeFileSync(settingsFile, '{ "model": "opus", // a comment\n}');
+        const r = await run(['setup', '--key', KEY, '--base-url', baseUrl, '--install'], { env: { CLAUDE_CONFIG_DIR: claudeDir } });
+        assert.equal(r.code, 1);
+        assert.match(r.stderr, /not a valid settings object/);
+        assert.equal(fs.readFileSync(settingsFile, 'utf8'), '{ "model": "opus", // a comment\n}');
+    });
+
+    it('rejects an unknown command with exit code 2', async () => {
+        const r = await run(['bogus']);
+        assert.equal(r.code, 2);
+        assert.match(r.stderr, /unknown command "bogus"/);
+        assert.match(r.stdout, /usage:/);
     });
 
     it('renders quotas from the Management API through ccstatusline', async () => {

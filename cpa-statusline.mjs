@@ -9,14 +9,15 @@ import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 
 import {
-    DEFAULT_BASE_URL, acquireRefreshLock, errorText, getAccounts, kickBackgroundRefresh, loadConfig,
-    management, readJson, readUsage, refreshUsage, releaseRefreshLock, withConnection, writeJsonAtomic
+    DEFAULT_BASE_URL, fetchAccounts, getAccounts, kickBackgroundRefresh, loadConfig, readUsage,
+    refreshUsage, runRefreshCommand, withConnection
 } from './src/cpa.mjs';
 import { demoData } from './src/demo.mjs';
+import { backupFile, errorText, inspectJson, readJson, writeJsonAtomic } from './src/files.mjs';
 import { convertLayout, defaultLayout, hasPoolLine, writeMaterializedSettings } from './src/layout.mjs';
 import { ccstatuslineSettingsDir, claudeSettingsPath } from './src/paths.mjs';
 import {
-    accountMark, buildState, isCoolingDown, money, parseAuthFiles, pct, placeholderValues, rateLimitsFor
+    WINDOWS, accountMark, buildState, isCoolingDown, money, pct, placeholderValues, rateLimitsFor
 } from './src/quota.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url);
@@ -84,11 +85,7 @@ async function render() {
 }
 
 async function refresh(args) {
-    const cfg = loadConfig();
-    // The background refresh is started with the lock already held; a manual run takes it
-    // if it can, and otherwise runs anyway without touching someone else's lock.
-    const ownsLock = args.includes('--locked') || acquireRefreshLock(cfg);
-    try { await refreshUsage(cfg); } finally { if (ownsLock) releaseRefreshLock(cfg); }
+    await runRefreshCommand(loadConfig(), args);
 }
 
 async function demo() {
@@ -104,16 +101,19 @@ function formatTime(epochSeconds) { return epochSeconds ? new Date(epochSeconds 
 async function doctor(args) {
     const cfg = loadConfig();
     let problems = 0;
+    const line = (mark, label, value) => console.log(`${mark} ${label.padEnd(20)} ${value}`);
     const check = (ok, label, value) => {
         if (!ok) problems++;
-        console.log(`${ok ? 'ok ' : 'XX '} ${label.padEnd(20)} ${value}`);
+        line(ok ? 'ok ' : 'XX ', label, value);
     };
+    const info = (label, value) => line('   ', label, value);
+
     check(fs.existsSync(cfg.configFile) || Boolean(process.env.CPA_MANAGEMENT_KEY), 'config file', cfg.configFile);
     check(Boolean(cfg.managementKey), 'management key', cfg.managementKey ? 'set' : 'missing — run `cpa-statusline setup`');
-    check(true, 'management url', cfg.managementUrl);
+    info('management url', cfg.managementUrl);
     check(fs.existsSync(ccstatuslinePath(cfg)), 'ccstatusline', ccstatuslinePath(cfg));
     check(fs.existsSync(cfg.ccstatuslineSettings), 'layout', cfg.ccstatuslineSettings);
-    check(true, 'cache dir', cfg.cacheDir);
+    info('cache dir', cfg.cacheDir);
     const statusLineCommand = readJson(claudeSettingsPath(), {})?.statusLine?.command || '(none)';
     check(/cpa-statusline/.test(statusLineCommand), 'claude statusLine', statusLineCommand);
     if (!cfg.managementKey) { process.exitCode = 1; return; }
@@ -132,8 +132,9 @@ async function doctor(args) {
         const q = row.quota;
         const flags = [row.account.status, isCoolingDown(row.account, state.modelId) && 'cooling down'].filter(Boolean).join(', ');
         console.log(`\n${accountMark(row, state)} ${row.account.email}  [${flags}]${row === state.active ? '  ← active' : ''}`);
-        console.log(`    5h ${pct(q.fiveHour?.used).padStart(3)}%   resets ${formatTime(q.fiveHour?.resetsAt)}`);
-        console.log(`    7d ${pct(q.sevenDay?.used).padStart(3)}%   resets ${formatTime(q.sevenDay?.resetsAt)}`);
+        for (const w of WINDOWS) {
+            if (q[w.key]) console.log(`    ${w.label.padEnd(9)} ${pct(q[w.key].used).padStart(3)}%   resets ${formatTime(q[w.key].resetsAt)}`);
+        }
         if (q.extra) {
             const e = q.extra;
             console.log(`    extra usage ${e.enabled ? `on, ${money(e.used, e.currency)} of ${e.limit === null ? 'no limit' : money(e.limit, e.currency)}` : 'off'}`);
@@ -164,16 +165,6 @@ function parseFlags(args) {
     return flags;
 }
 
-/** Copy `file` to a unique `<file>.bak-<timestamp>[-n]` before it is overwritten. */
-function backup(file) {
-    if (!fs.existsSync(file)) return null;
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    let dest = `${file}.bak-${stamp}`;
-    for (let n = 2; fs.existsSync(dest); n++) dest = `${file}.bak-${stamp}-${n}`;
-    fs.copyFileSync(file, dest);
-    return dest;
-}
-
 async function promptForKey() {
     if (!process.stdin.isTTY) return '';
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -184,41 +175,43 @@ async function promptForKey() {
     }
 }
 
+/** Write `value` to `file` only if it differs; back the old file up first. Returns a status line. */
+function writeIfChanged(file, value, options) {
+    if (JSON.stringify(readJson(file)) === JSON.stringify(value)) return `ok  ${file} unchanged`;
+    const old = backupFile(file);
+    writeJsonAtomic(file, value, { pretty: true, ...options });
+    return `ok  wrote ${file}${old ? ` (backup: ${old})` : ''}`;
+}
+
 async function setup(args) {
     const flags = parseFlags(args);
     const cfg = loadConfig();
-    const saved = readJson(cfg.configFile, {}) || {};
-    const say = msg => console.log(msg);
+    const saved = readJson(cfg.configFile, {});
 
     // 1. connection. A key that only comes from CPA_MANAGEMENT_KEY stays in the environment.
     const baseUrl = flags['base-url'] || saved.baseUrl || process.env.ANTHROPIC_BASE_URL || DEFAULT_BASE_URL;
     const keyToSave = typeof flags.key === 'string' ? flags.key : (saved.managementKey || (process.env.CPA_MANAGEMENT_KEY ? '' : await promptForKey()));
     const key = keyToSave || process.env.CPA_MANAGEMENT_KEY || '';
-    if (!key) throw new Error('a management key is required: pass --key <key> or set CPA_MANAGEMENT_KEY');
+    if (!key) throw new Error('a management key is required: set CPA_MANAGEMENT_KEY, run setup in a terminal to be prompted, or pass --key <key>');
 
     const probe = withConnection({ ...cfg, requestTimeoutMs: 5000 }, baseUrl, key);
     try {
-        const accounts = parseAuthFiles(await management(probe, 'GET', '/auth-files'), cfg.provider);
-        say(`ok  connected to ${probe.baseUrl} — ${accounts.length} ${cfg.provider} account(s)`);
+        const accounts = await fetchAccounts(probe);
+        console.log(`ok  connected to ${probe.baseUrl} — ${accounts.length} Claude account(s)`);
     } catch (error) {
-        if (!flags['skip-check']) throw new Error(`could not reach the Management API at ${probe.baseUrl}: ${error.message} (use --skip-check to save anyway)`);
-        say(`!!  could not reach ${probe.baseUrl} (${error.message}); saving anyway`);
+        if (!flags['skip-check']) throw new Error(`could not reach the Management API at ${probe.baseUrl}: ${errorText(error)} (use --skip-check to save anyway)`);
+        console.log(`!!  could not reach ${probe.baseUrl} (${errorText(error)}); saving anyway`);
     }
     const nextConfig = { ...saved, baseUrl: probe.baseUrl };
     if (keyToSave) nextConfig.managementKey = keyToSave;
     else delete nextConfig.managementKey;
-    if (JSON.stringify(nextConfig) !== JSON.stringify(saved)) {
-        const old = backup(cfg.configFile);
-        writeJsonAtomic(cfg.configFile, nextConfig, { pretty: true, mode: 0o600 });
-        say(`ok  wrote ${cfg.configFile}${old ? ` (backup: ${old})` : ''}${keyToSave ? '' : ' — key read from CPA_MANAGEMENT_KEY, not saved'}`);
-    } else {
-        say(`ok  ${cfg.configFile} unchanged`);
-    }
+    console.log(writeIfChanged(cfg.configFile, nextConfig, { mode: 0o600 })
+        + (keyToSave ? '' : ' — key read from CPA_MANAGEMENT_KEY, not saved'));
 
     // 2. layout
     const target = cfg.ccstatuslineSettings;
     if (fs.existsSync(target) && !flags.force) {
-        say(`ok  kept existing layout ${target} (use --force to regenerate)`);
+        console.log(`ok  kept existing layout ${target} (use --force to regenerate)`);
     } else {
         const source = typeof flags.from === 'string' ? flags.from : path.join(ccstatuslineSettingsDir(), 'settings.json');
         const original = readJson(source);
@@ -226,33 +219,33 @@ async function setup(args) {
         if (original?.lines) {
             const { settings, changes } = convertLayout(original, { pool: !flags['no-pool'] });
             layout = settings;
-            say(`ok  converted ${source}`);
-            for (const c of changes) say(`      ${c}`);
+            console.log(`ok  converted ${source}`);
+            for (const c of changes) console.log(`      ${c}`);
         } else {
             layout = defaultLayout();
             if (flags['no-pool']) layout.lines = layout.lines.filter(line => !hasPoolLine({ lines: [line] }));
-            say(`ok  no ccstatusline layout at ${source}; using the default one`);
+            console.log(`ok  no ccstatusline layout at ${source}; using the default one`);
         }
-        const old = backup(target);
-        if (old) say(`      previous layout saved as ${old}`);
-        writeJsonAtomic(target, layout, { pretty: true });
-        say(`ok  wrote ${target}`);
+        console.log(writeIfChanged(target, layout));
+        console.log('      this is a copy: after changing your ccstatusline layout, re-run `setup --force`');
     }
 
     // 3. Claude Code
     const command = `node "${SCRIPT.replace(/\\/g, '/')}"`;
     const settingsFile = claudeSettingsPath();
     if (flags.install) {
-        const settings = readJson(settingsFile, {}) || {};
-        const old = backup(settingsFile);
-        settings.statusLine = { ...(settings.statusLine || {}), type: 'command', command, padding: settings.statusLine?.padding ?? 0 };
-        writeJsonAtomic(settingsFile, settings, { pretty: true });
-        say(`ok  statusLine set in ${settingsFile}${old ? ` (backup: ${old})` : ''}`);
+        const current = inspectJson(settingsFile);
+        if (current.error || (current.exists && !isPlainObject(current.value))) {
+            throw new Error(`${settingsFile} is not a valid settings object (${current.error || 'not an object'}); fix it, or add the statusLine below by hand`);
+        }
+        const settings = current.value || {};
+        const statusLine = { ...(settings.statusLine || {}), type: 'command', command, padding: settings.statusLine?.padding ?? 0 };
+        console.log(writeIfChanged(settingsFile, { ...settings, statusLine }).replace(/^ok {2}wrote/, 'ok  statusLine set in'));
     } else {
-        say(`\nAdd this to ${settingsFile} (or re-run with --install):\n`);
-        say(JSON.stringify({ statusLine: { type: 'command', command, padding: 0 } }, null, 2));
+        console.log(`\nAdd this to ${settingsFile} (or re-run with --install):\n`);
+        console.log(JSON.stringify({ statusLine: { type: 'command', command, padding: 0 } }, null, 2));
     }
-    say('\nRun `node cpa-statusline.mjs doctor` to check everything.');
+    console.log('\nRun `node cpa-statusline.mjs doctor` to check everything.');
 }
 
 function help() {
@@ -262,7 +255,8 @@ usage: node cpa-statusline.mjs [command]
 
   (no command)       render the status line (reads Claude Code's JSON on stdin)
   setup [options]    write config + layout, optionally wire up Claude Code
-      --key <key>        CLIProxyAPI management key (or env CPA_MANAGEMENT_KEY, which is not saved)
+      --key <key>        CLIProxyAPI management key. Prefer env CPA_MANAGEMENT_KEY (not saved) or
+                         the interactive prompt, which keep the key out of your shell history
       --base-url <url>   CLIProxyAPI URL (default: ANTHROPIC_BASE_URL or ${DEFAULT_BASE_URL})
       --from <file>      ccstatusline layout to convert (default: ~/.config/ccstatusline/settings.json)
       --no-pool          don't add the pool line
@@ -277,8 +271,15 @@ usage: node cpa-statusline.mjs [command]
 
 const commands = { setup, doctor, json: dumpJson, demo, refresh, help, '--help': help, '-h': help };
 const [name, ...rest] = process.argv.slice(2);
-const command = commands[name] || render;
-command(rest).catch((error) => {
+let command = name === undefined ? render : commands[name];
+if (!command) {
+    console.error(`error: unknown command "${name}"\n`);
+    help();
+    process.exit(2);
+}
+// Started by hand in a terminal, no payload is coming: show help instead of waiting on stdin.
+if (command === render && process.stdin.isTTY) command = help;
+Promise.resolve(command(rest)).catch((error) => {
     if (command === render) process.stdout.write(`cpa-statusline: ${errorText(error)}`);
     else { console.error(`error: ${errorText(error)}`); process.exitCode = 1; }
 });
