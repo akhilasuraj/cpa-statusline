@@ -48,7 +48,7 @@ A render takes about 0.5 s and makes at most one local HTTP call. The slower cal
 ## Install
 
 ```sh
-git clone https://github.com/<you>/cpa-statusline.git
+git clone https://github.com/akhilasuraj/cpa-statusline.git
 cd cpa-statusline
 npm install
 node cpa-statusline.mjs setup --key <management-key> --install
