@@ -1,0 +1,17 @@
+{
+  "name": "cpa-statusline",
+  "version": "1.0.0",
+  "description": "ccstatusline for Claude Code behind CLIProxyAPI: per-account 5h/7d quotas, active account, extra usage and pool overview",
+  "type": "module",
+  "bin": { "cpa-statusline": "cpa-statusline.mjs" },
+  "files": ["cpa-statusline.mjs", "src/", "README.md", "LICENSE"],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "demo": "node cpa-statusline.mjs demo",
+    "doctor": "node cpa-statusline.mjs doctor"
+  },
+  "engines": { "node": ">=20" },
+  "keywords": ["claude-code", "statusline", "ccstatusline", "cliproxyapi", "cli-proxy-api"],
+  "license": "MIT",
+  "dependencies": { "ccstatusline": "2.2.34" }
+}

@@ -1,0 +1,97 @@
+{
+  "files": [
+    {
+      "auth_index": "aaaa000000000001",
+      "provider": "claude",
+      "type": "claude",
+      "email": "first@example.com",
+      "account_type": "oauth",
+      "status": "active",
+      "disabled": false,
+      "unavailable": false,
+      "cooldowns": [],
+      "quota": { "signals": {} }
+    },
+    {
+      "auth_index": "aaaa000000000002",
+      "provider": "claude",
+      "type": "claude",
+      "email": "first@other.org",
+      "status": "active",
+      "disabled": false,
+      "unavailable": false,
+      "cooldowns": [
+        { "scope": "model", "model_key": "claude-opus-5-5", "reason": "quota_exceeded", "retry_at": "2026-11-25T20:00:00Z", "remaining_seconds": 3600 }
+      ],
+      "quota": {
+        "observed_at": "2026-11-25T17:00:00Z",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-5h-Utilization": "1.0",
+          "Anthropic-Ratelimit-Unified-5h-Reset": "1795640400",
+          "Anthropic-Ratelimit-Unified-5h-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "0.40",
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1795723200"
+        }
+      }
+    },
+    {
+      "auth_index": "aaaa000000000003",
+      "provider": "claude",
+      "type": "claude",
+      "email": "third@example.com",
+      "status": "active",
+      "priority": 0,
+      "disabled": false,
+      "unavailable": false,
+      "cooldowns": [],
+      "model_quotas": {
+        "claude-opus-5-5": {
+          "observed_at": "2026-11-25T18:17:12Z",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-5h-Reset": "1795640400",
+            "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-5h-Utilization": "0.31",
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1795723200",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.17",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected"
+          }
+        },
+        "claude-sonnet-5": {
+          "observed_at": "2026-11-25T18:13:09Z",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-5h-Reset": "1795640400",
+            "Anthropic-Ratelimit-Unified-5h-Utilization": "0.27",
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1795723200",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.17"
+          }
+        }
+      },
+      "quota": {
+        "observed_at": "2026-11-25T18:17:12Z",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-5h-Reset": "1795640400",
+          "Anthropic-Ratelimit-Unified-5h-Utilization": "0.31",
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1795723200",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "0.17",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected"
+        }
+      }
+    },
+    {
+      "auth_index": "deadbeefdeadbeef",
+      "provider": "claude",
+      "email": "off@example.com",
+      "status": "disabled",
+      "disabled": true,
+      "quota": { "signals": {} }
+    },
+    {
+      "auth_index": "c0dec0dec0dec0de",
+      "provider": "codex",
+      "email": "codex@example.com",
+      "status": "active",
+      "quota": { "signals": {} }
+    }
+  ]
+}
