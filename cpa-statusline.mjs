@@ -35,10 +35,22 @@ function ccstatuslinePath(cfg) {
     try { return fileURLToPath(import.meta.resolve('ccstatusline')); } catch { return 'ccstatusline (not installed — run npm install)'; }
 }
 
-/** npm's global node_modules, to tell a global install apart from a checkout. Only used by setup. */
+/**
+ * npm's global node_modules, to tell a global install apart from a checkout. Only used by setup.
+ * Resolved through links, because version managers (nvm, nvm-windows, volta) link it while
+ * this script sees its real path.
+ */
 function npmGlobalRoot() {
-    const r = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32', windowsHide: true, timeout: 15000 });
-    return r.status === 0 ? r.stdout.trim() : null;
+    // One command string: on Windows npm is a .cmd, which needs a shell.
+    const r = spawnSync('npm root -g', { encoding: 'utf8', shell: true, windowsHide: true, timeout: 15000 });
+    if (r.status !== 0) return null;
+    const root = r.stdout.trim();
+    try { return fs.realpathSync(root); } catch { return root; }
+}
+
+/** How to run this tool again from a terminal, for the hints setup prints. */
+function selfCommand(statusLine) {
+    return statusLine.startsWith('npx ') ? 'npx -y cpa-statusline@latest' : statusLine;
 }
 
 /** Claude Code only sends rate_limits when it talks to Anthropic directly, i.e. not via CPA. */
@@ -252,7 +264,7 @@ async function setup(args) {
         console.log(`\nAdd this to ${settingsFile} (or re-run with --install):\n`);
         console.log(JSON.stringify({ statusLine: { type: 'command', command, padding: 0 } }, null, 2));
     }
-    console.log('\nRun `node cpa-statusline.mjs doctor` to check everything.');
+    console.log(`\nRun \`${selfCommand(command)} doctor\` to check everything.`);
 }
 
 function help() {
