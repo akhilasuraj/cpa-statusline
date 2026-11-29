@@ -178,6 +178,10 @@ npm test                          # unit tests + end-to-end against a fake Manag
 node scripts/screenshot.mjs       # regenerate docs/screenshot.svg from the demo
 ```
 
+## Credits
+
+Built on [ccstatusline](https://github.com/sirmalloc/ccstatusline) by sirmalloc, which draws the status line.
+
 ## Related
 
 - [ccstatusline](https://github.com/sirmalloc/ccstatusline), which does the actual rendering
