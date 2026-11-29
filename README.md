@@ -6,6 +6,8 @@ account and overage widgets show real numbers again, and a new pool line shows e
 
 ![status line rendered by cpa-statusline (demo data)](docs/screenshot.svg)
 
+Website: https://akhilasuraj.github.io/cpa-statusline/
+
 ## Why
 
 If Claude Code runs through CLIProxyAPI (`ANTHROPIC_BASE_URL=http://127.0.0.1:8317`):

@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>cpa-statusline</title>
+<meta name="description" content="ccstatusline for Claude Code behind CLIProxyAPI: per-account 5h and weekly quotas, the active account, extra usage and a pool overview.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231e1e1e'/%3E%3Cpath d='M3 5l3 3-3 3' stroke='%2327c93f' stroke-width='1.6' fill='none'/%3E%3Cpath d='M8 11h5' stroke='%23e5e5e5' stroke-width='1.6'/%3E%3C/svg%3E">
+<style>
+:root {
+  /* Raw palette: one value per scheme, combined below. */
+  --bg-light: #fbfbfa;        --bg-dark: #111214;
+  --surface-light: #f1f1ef;   --surface-dark: #1a1c1f;
+  --text-light: #1b1c1e;      --text-dark: #e8e8e6;
+  --muted-light: #5b5e63;     --muted-dark: #a3a7ad;
+  --border-light: #dcdcd8;    --border-dark: #2c2f34;
+  --accent-light: #1d6b3a;    --accent-dark: #5fd38a;
+  --link-light: #0b5cad;      --link-dark: #7cb8ff;
+
+  /* Fallback for browsers without light-dark(). */
+  --bg: var(--bg-light); --surface: var(--surface-light); --text: var(--text-light);
+  --muted: var(--muted-light); --border: var(--border-light); --accent: var(--accent-light); --link: var(--link-light);
+  @media (prefers-color-scheme: dark) {
+    --bg: var(--bg-dark); --surface: var(--surface-dark); --text: var(--text-dark);
+    --muted: var(--muted-dark); --border: var(--border-dark); --accent: var(--accent-dark); --link: var(--link-dark);
+  }
+  @supports (color: light-dark(white, black)) {
+    --bg: light-dark(var(--bg-light), var(--bg-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --text: light-dark(var(--text-light), var(--text-dark));
+    --muted: light-dark(var(--muted-light), var(--muted-dark));
+    --border: light-dark(var(--border-light), var(--border-dark));
+    --accent: light-dark(var(--accent-light), var(--accent-dark));
+    --link: light-dark(var(--link-light), var(--link-dark));
+  }
+
+  color-scheme: light dark;
+  accent-color: var(--accent);
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --term-bg: #1e1e1e;
+  --term-text: #e5e5e5;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 1rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+a { color: var(--link); text-underline-offset: .15em; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.wrap { inline-size: min(100% - 2rem, 52rem); margin-inline: auto; }
+
+header { padding-block: clamp(2.5rem, 1.5rem + 5vw, 5rem) 2rem; }
+.eyebrow { margin: 0 0 .5rem; color: var(--muted); font: .85rem/1.4 var(--mono); }
+h1 { margin: 0; font-size: clamp(2rem, 1.4rem + 3vw, 3.25rem); line-height: 1.1; letter-spacing: -.02em; }
+.lede { margin: 1rem 0 0; max-inline-size: 40rem; font-size: clamp(1.05rem, 1rem + .4vw, 1.25rem); color: var(--muted); }
+.lede strong { color: var(--text); font-weight: 600; }
+.links { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.5rem 0 0; padding: 0; list-style: none; }
+.links a {
+  display: inline-flex; align-items: center; gap: .4rem;
+  min-block-size: 2.5rem; padding: .4rem 1rem;
+  border: 1px solid var(--border); border-radius: .5rem;
+  color: var(--text); text-decoration: none; font-weight: 500;
+  background: var(--surface);
+}
+.links a:hover { border-color: var(--accent); }
+.links svg { inline-size: 1.1em; block-size: 1.1em; fill: currentColor; }
+
+.screenshot { margin: 2rem 0 0; }
+.screenshot img { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 734 / 150; border-radius: .5rem; box-shadow: 0 .5rem 2rem rgb(0 0 0 / .18); }
+.screenshot figcaption { margin-block-start: .5rem; color: var(--muted); font-size: .875rem; }
+
+main section { padding-block: 2rem; border-block-start: 1px solid var(--border); }
+h2 { margin: 0 0 1rem; font-size: 1.5rem; line-height: 1.25; }
+h3 { margin: 1.5rem 0 .5rem; font-size: 1.1rem; }
+p, ul, ol { margin: 0 0 1rem; }
+li + li { margin-block-start: .35rem; }
+code { font-family: var(--mono); font-size: .9em; }
+:not(pre) > code { padding: .1em .35em; border-radius: .3em; background: var(--surface); border: 1px solid var(--border); overflow-wrap: anywhere; }
+
+/* Terminal-style blocks: always dark, like the status line itself. */
+.code {
+  color-scheme: dark;
+  /* Inherited colours must be set again under the override. */
+  accent-color: var(--accent);
+  color: var(--term-text);
+  position: relative;
+  margin: 0 0 1rem;
+  border-radius: .5rem;
+  background: var(--term-bg);
+}
+.code pre {
+  margin: 0;
+  padding: 1rem 3.5rem 1rem 1rem;
+  overflow-x: auto;
+  font: .875rem/1.55 var(--mono);
+  tab-size: 2;
+}
+.code pre:focus-visible { outline-offset: -2px; }
+.code .prompt { color: #7a7f87; user-select: none; }
+.code .comment { color: #8b9099; }
+.code.diagram pre { padding-inline-end: 1rem; font-size: .8rem; line-height: 1.45; }
+
+.copy { position: absolute; inset-block-start: .5rem; inset-inline-end: .5rem; }
+.copy-button {
+  display: grid; place-items: center;
+  min-inline-size: 2rem; min-block-size: 2rem;
+  padding: .35rem;
+  border: 1px solid #3a3d42; border-radius: .4rem;
+  background: rgb(40 42 46 / .92);
+  color: #d4d6d9;
+  cursor: pointer;
+}
+.copy-button:hover { border-color: #6b7078; color: #fff; }
+.copy-button svg { inline-size: 1rem; block-size: 1rem; }
+.copy-button .icon-done, .copy-button[data-copied] .icon-copy { display: none; }
+.copy-button[data-copied] .icon-done { display: block; color: #5fd38a; }
+.copy-button[data-failed] { border-color: #e06c75; }
+.tip {
+  position: absolute; inset-block-start: 50%; inset-inline-end: calc(100% + .4rem);
+  translate: 0 -50%;
+  padding: .15rem .5rem; border-radius: .3rem;
+  background: #f0f0f0; color: #111;
+  font: 500 .75rem/1.4 system-ui, sans-serif; white-space: nowrap;
+  opacity: 0; transition: opacity .15s; pointer-events: none;
+}
+.tip:not(:empty) { opacity: 1; }
+
+@media (hover: hover) {
+  .code .copy-button { opacity: 0; transition: opacity .15s; }
+  .code:hover .copy-button,
+  .code:focus-within .copy-button,
+  .code .copy-button:focus-visible,
+  .code .copy-button[data-copied],
+  .code .copy-button[data-failed] { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tip, .copy-button { transition: none; }
+}
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; margin: 0 0 1rem; }
+.card { padding: 1rem 1.1rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface); }
+.card h3 { margin-block-start: 0; }
+.card p:last-child { margin-block-end: 0; }
+.tag { display: inline-block; margin-inline-start: .35rem; padding: 0 .45rem; border-radius: 1rem; background: var(--accent); color: var(--bg); font-size: .75rem; font-weight: 600; vertical-align: .1em; }
+
+.table-scroll { overflow-x: auto; margin: 0 0 1rem; border: 1px solid var(--border); border-radius: .5rem; }
+table { inline-size: 100%; border-collapse: collapse; font-size: .925rem; }
+th, td { padding: .6rem .8rem; text-align: start; vertical-align: top; border-block-end: 1px solid var(--border); }
+tr:last-child > * { border-block-end: 0; }
+thead th { background: var(--surface); font-weight: 600; }
+td code, th code { white-space: nowrap; }
+
+details { margin: 0 0 .75rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface); }
+summary { padding: .7rem 1rem; cursor: pointer; font-weight: 600; }
+details > div { padding: 0 1rem .25rem; }
+
+footer { padding-block: 2rem 3rem; border-block-start: 1px solid var(--border); color: var(--muted); font-size: .875rem; }
+footer p { margin: 0 0 .4rem; }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <p class="eyebrow">npm install -g cpa-statusline</p>
+  <h1>cpa-statusline</h1>
+  <p class="lede"><strong>Your Claude Code status line, back to working behind CLIProxyAPI.</strong>
+    Session and weekly usage, reset timers, the account in use and extra usage show real numbers again,
+    plus a pool line with every account.</p>
+  <ul class="links">
+    <li><a href="https://github.com/akhilasuraj/cpa-statusline">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      GitHub</a></li>
+    <li><a href="https://www.npmjs.com/package/cpa-statusline">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M0 4h16v7H8v1H4.5v-1H0V4zm1 6h2V6h1v4h1V5H1v5zm5-5v6h2v-1h2V5H6zm2 1h1v3H8V6zm3-1v5h1V6h1v4h1V6h1v4h1V5h-6z"/></svg>
+      npm</a></li>
+  </ul>
+  <figure class="screenshot">
+    <img src="screenshot.svg" width="734" height="150" fetchpriority="high"
+      alt="A four-line status line: model and thinking effort; working directory, git branch, account e-mail and overage left; 5-hour and weekly reset timers with usage percentages and session cost; and a pool line listing three accounts with their 5-hour and 7-day usage.">
+    <figcaption>Rendered with made-up accounts (<code>cpa-statusline demo</code>).</figcaption>
+  </figure>
+</header>
+
+<main class="wrap">
+  <section aria-labelledby="why">
+    <h2 id="why">Why</h2>
+    <p>When Claude Code runs through <a href="https://github.com/router-for-me/CLIProxyAPI">CLIProxyAPI</a>,
+      <a href="https://github.com/sirmalloc/ccstatusline">ccstatusline</a> loses most of its data:</p>
+    <ul>
+      <li>Claude Code leaves <code>rate_limits</code> out of the status line input.</li>
+      <li>There are no local Claude login credentials, so ccstatusline can't ask Anthropic for usage.</li>
+      <li>The account widget shows whichever login was last saved locally, not the account the proxy is using.</li>
+    </ul>
+    <p>CLIProxyAPI still has all of this information. cpa-statusline reads it and hands it to ccstatusline,
+      so your existing layout keeps working.</p>
+  </section>
+
+  <section aria-labelledby="install">
+    <h2 id="install">Install</h2>
+    <p>You need Node.js 22 or newer, and CLIProxyAPI with the Management API enabled
+      (<code>management.secret-key</code> set in <code>config.yaml</code>) and at least one Claude account.</p>
+
+    <h3>Global install <span class="tag">recommended</span></h3>
+    <p>Claude Code runs the status line command on every repaint, so it should start fast.</p>
+    <div class="code">
+      <span class="copy">
+        <button type="button" class="copy-button" command="--copy" commandfor="cmd-global" aria-label="Copy global install commands">
+          <svg class="icon-copy" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M4 4V1.5A1.5 1.5 0 015.5 0h8A1.5 1.5 0 0115 1.5v8a1.5 1.5 0 01-1.5 1.5H11v2.5A1.5 1.5 0 019.5 15h-8A1.5 1.5 0 010 13.5v-8A1.5 1.5 0 011.5 4H4zm1 0h4.5A1.5 1.5 0 0111 5.5V10h2.5a.5.5 0 00.5-.5v-8a.5.5 0 00-.5-.5h-8a.5.5 0 00-.5.5V4zM1.5 5a.5.5 0 00-.5.5v8a.5.5 0 00.5.5h8a.5.5 0 00.5-.5v-8a.5.5 0 00-.5-.5h-8z"/></svg>
+          <svg class="icon-done" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M13.78 4.22a.75.75 0 010 1.06l-7.25 7.25a.75.75 0 01-1.06 0L2.22 9.28a.75.75 0 111.06-1.06L6 10.94l6.72-6.72a.75.75 0 011.06 0z"/></svg>
+        </button>
+        <span class="tip" role="status"></span>
+      </span>
+      <pre tabindex="0"><code id="cmd-global">npm install -g cpa-statusline
+cpa-statusline setup --install
+cpa-statusline doctor</code></pre>
+    </div>
+    <p><code>setup</code> asks for your management key, converts your ccstatusline layout and points Claude Code at
+      <code>cpa-statusline</code>. Restart Claude Code afterwards. To update later, run
+      <code>npm install -g cpa-statusline@latest</code>.</p>
+
+    <h3>No install, with npx</h3>
+    <div class="code">
+      <span class="copy">
+        <button type="button" class="copy-button" command="--copy" commandfor="cmd-npx" aria-label="Copy npx setup command">
+          <svg class="icon-copy" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M4 4V1.5A1.5 1.5 0 015.5 0h8A1.5 1.5 0 0115 1.5v8a1.5 1.5 0 01-1.5 1.5H11v2.5A1.5 1.5 0 019.5 15h-8A1.5 1.5 0 010 13.5v-8A1.5 1.5 0 011.5 4H4zm1 0h4.5A1.5 1.5 0 0111 5.5V10h2.5a.5.5 0 00.5-.5v-8a.5.5 0 00-.5-.5h-8a.5.5 0 00-.5.5V4zM1.5 5a.5.5 0 00-.5.5v8a.5.5 0 00.5.5h8a.5.5 0 00.5-.5v-8a.5.5 0 00-.5-.5h-8z"/></svg>
+          <svg class="icon-done" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M13.78 4.22a.75.75 0 010 1.06l-7.25 7.25a.75.75 0 01-1.06 0L2.22 9.28a.75.75 0 111.06-1.06L6 10.94l6.72-6.72a.75.75 0 011.06 0z"/></svg>
+        </button>
+        <span class="tip" role="status"></span>
+      </span>
+      <pre tabindex="0"><code id="cmd-npx">npx -y cpa-statusline@latest setup --install</code></pre>
+    </div>
+    <p>This always runs the newest version, but npx starts npm and checks the registry on every repaint,
+      which adds a second or more each time.</p>
+
+    <h3>From a git checkout</h3>
+    <div class="code">
+      <span class="copy">
+        <button type="button" class="copy-button" command="--copy" commandfor="cmd-git" aria-label="Copy git checkout commands">
+          <svg class="icon-copy" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M4 4V1.5A1.5 1.5 0 015.5 0h8A1.5 1.5 0 0115 1.5v8a1.5 1.5 0 01-1.5 1.5H11v2.5A1.5 1.5 0 019.5 15h-8A1.5 1.5 0 010 13.5v-8A1.5 1.5 0 011.5 4H4zm1 0h4.5A1.5 1.5 0 0111 5.5V10h2.5a.5.5 0 00.5-.5v-8a.5.5 0 00-.5-.5h-8a.5.5 0 00-.5.5V4zM1.5 5a.5.5 0 00-.5.5v8a.5.5 0 00.5.5h8a.5.5 0 00.5-.5v-8a.5.5 0 00-.5-.5h-8z"/></svg>
+          <svg class="icon-done" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M13.78 4.22a.75.75 0 010 1.06l-7.25 7.25a.75.75 0 01-1.06 0L2.22 9.28a.75.75 0 111.06-1.06L6 10.94l6.72-6.72a.75.75 0 011.06 0z"/></svg>
+        </button>
+        <span class="tip" role="status"></span>
+      </span>
+      <pre tabindex="0"><code id="cmd-git">git clone https://github.com/akhilasuraj/cpa-statusline.git
+cd cpa-statusline
+npm install
+node cpa-statusline.mjs setup --install</code></pre>
+    </div>
+    <p><code>setup --install</code> writes the status line command that matches how you ran it.
+      To keep the key off disk, set <code>CPA_MANAGEMENT_KEY</code> in your environment instead of typing it.</p>
+  </section>
+
+  <section aria-labelledby="how">
+    <h2 id="how">How it works</h2>
+    <div class="code diagram">
+      <pre tabindex="0" aria-label="Data flow diagram"><code>Claude Code ──JSON──▶ cpa-statusline ──JSON + rate_limits──▶ ccstatusline ──▶ status line
+                           │
+                           ├─ GET  /v0/management/auth-files   <span class="comment">(on render, cached 10 s)</span>
+                           │    latest rate-limit headers per account and model, cooldowns
+                           └─ POST /v0/management/api-call     <span class="comment">(background, every 5 min)</span>
+                                Anthropic's usage endpoint, called by CPA with each
+                                account's own token</code></pre>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <h3>Response headers</h3>
+        <p>Every reply from Anthropic carries 5-hour and weekly utilization and reset times. CPA keeps the latest per
+          account and model, and cpa-statusline reads them on each render.</p>
+      </div>
+      <div class="card">
+        <h3>Usage endpoint</h3>
+        <p>For extra usage, Opus and Sonnet weekly limits and idle accounts, a background process asks CPA to call
+          Anthropic with each account's token. cpa-statusline never sees the tokens.</p>
+      </div>
+      <div class="card">
+        <h3>Active account</h3>
+        <p>The account that answered most recently for your model, skipping accounts that are cooling down or in an
+          error state. Its numbers become <code>rate_limits</code>, so ccstatusline's own widgets just work.</p>
+      </div>
+    </div>
+    <p>A render takes about a second and makes at most one local HTTP call. The slower calls to Anthropic run
+      in the background.</p>
+  </section>
+
+  <section aria-labelledby="placeholders">
+    <h2 id="placeholders">Placeholders</h2>
+    <p>Use these in ccstatusline <strong>Custom Text</strong> widgets. <code>setup</code> swaps in the first three for you.
+      A widget whose value is empty disappears, along with its separator.</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Placeholder</th><th scope="col">Example</th><th scope="col">Replaces</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>{{cpa:account}}</code></th><td><code>Account: work@example.com</code></td><td><code>claude-account-email</code></td></tr>
+          <tr><th scope="row"><code>{{cpa:overage}}</code></th><td><code>Overage Left: $37.66</code></td><td><code>extra-usage-*</code></td></tr>
+          <tr><th scope="row"><code>{{cpa:pool}}</code></th><td><code>Pool 5h/7d%: ● work 42/27 ⏸ personal 100/64</code></td><td>new</td></tr>
+          <tr><th scope="row"><code>{{cpa:accounts}}</code></th><td><code>3</code></td><td>new</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Pool marks: <code>●</code> active, <code>○</code> available, <code>⏸</code> cooling down, <code>✕</code> error.</p>
+  </section>
+
+  <section aria-labelledby="faq">
+    <h2 id="faq">Good to know</h2>
+    <details>
+      <summary>Is the active account always right?</summary>
+      <div><p>It is a best guess: the account that answered last for your model. That matches CLIProxyAPI's
+        fill-first routing with one client. With round-robin, or several clients sharing the pool, it shows
+        whichever account answered last.</p></div>
+    </details>
+    <details>
+      <summary>Where is the management key stored?</summary>
+      <div><p>In <code>~/.config/cpa-statusline/config.json</code>, readable only by you on Linux and macOS.
+        Set <code>CPA_MANAGEMENT_KEY</code> instead to keep it off disk. The key controls your whole CLIProxyAPI
+        instance, so keep its Management API local unless you need remote access.</p></div>
+    </details>
+    <details>
+      <summary>What if I change my ccstatusline layout?</summary>
+      <div><p><code>setup</code> works on a copy, <code>settings-cpa.json</code>. Run
+        <code>cpa-statusline setup --force</code> again after changing the original, or edit the copy with
+        <code>npx ccstatusline@2.2.34 --config ~/.config/ccstatusline/settings-cpa.json</code>.</p></div>
+    </details>
+    <details>
+      <summary>Something looks wrong</summary>
+      <div><p>Run <code>cpa-statusline doctor</code>. It checks the config, the key, the layout and Claude Code's
+        settings, then prints every account's quota.</p></div>
+    </details>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>MIT licensed. Made by Akhila Abesinghe. Not affiliated with Anthropic, CLIProxyAPI or ccstatusline.</p>
+  <p><a href="https://github.com/akhilasuraj/cpa-statusline">Source on GitHub</a> ·
+    <a href="https://github.com/akhilasuraj/cpa-statusline/issues">Report an issue</a></p>
+</footer>
+
+<script>
+const timers = new WeakMap();
+let lastMessage = '';
+
+function report(button, ok) {
+  const tip = button.nextElementSibling;
+  clearTimeout(timers.get(button));
+  button.removeAttribute('data-copied');
+  button.removeAttribute('data-failed');
+  let message = ok ? 'Copied' : 'Copy failed';
+  if (message === lastMessage) message += ' '; // so VoiceOver announces a repeat
+  lastMessage = message;
+  tip.textContent = '';
+  button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+  requestAnimationFrame(() => { tip.textContent = message; });
+  timers.set(button, setTimeout(() => {
+    button.removeAttribute('data-copied');
+    button.removeAttribute('data-failed');
+    tip.textContent = '';
+  }, 2000));
+}
+
+async function copy(button, target) {
+  const text = target.innerText.trim();
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    report(button, true);
+  } catch {
+    report(button, false);
+  }
+}
+
+if ('CommandEvent' in window) {
+  // command events don't bubble: listen in the capture phase
+  document.addEventListener('command', (event) => {
+    if (event.command === '--copy') copy(event.source, event.target);
+  }, true);
+} else {
+  document.addEventListener('click', (event) => {
+    if (event.defaultPrevented) return;
+    const button = event.target.closest('button[command="--copy"]');
+    const target = button && document.getElementById(button.getAttribute('commandfor'));
+    if (target) copy(button, target);
+  });
+}
+</script>
+</body>
+</html>
