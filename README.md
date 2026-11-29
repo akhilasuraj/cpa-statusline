@@ -1,8 +1,8 @@
 # cpa-statusline
 
 **[ccstatusline](https://github.com/sirmalloc/ccstatusline) for Claude Code behind [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI).**
-The 5h and weekly usage, reset timers, account and overage widgets show real numbers again,
-and a new pool line shows every account. If you already use ccstatusline, your layout keeps working.
+Your existing status line layout keeps working. The 5h and weekly usage, reset timers,
+account and overage widgets show real numbers again, and a new pool line shows every account.
 
 ![status line rendered by cpa-statusline (demo data)](docs/screenshot.svg)
 
@@ -46,14 +46,6 @@ A render takes about 0.5 s and makes at most one local HTTP call. The slower cal
 - Node.js 22 or newer
 - CLIProxyAPI with the Management API enabled (`management.secret-key` set in `config.yaml`) and at least one Claude OAuth account
 - Windows, Linux or macOS (tested on Windows 11 and Ubuntu; CI also runs the tests on macOS)
-
-**You don't need to install ccstatusline.** cpa-statusline does the data part (quotas, accounts,
-extra usage) and uses ccstatusline to draw the status line, so ccstatusline is installed with it
-(a pinned version). If you already have ccstatusline, that copy isn't used or changed; only your
-layout file is read, and `setup` writes a converted copy next to it.
-
-**This tool is only for Claude Code behind CLIProxyAPI.** All of its numbers come from
-CLIProxyAPI. If Claude Code talks to Anthropic directly, use ccstatusline on its own.
 
 ## Install
 

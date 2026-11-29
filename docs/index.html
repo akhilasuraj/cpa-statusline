@@ -199,26 +199,13 @@ footer p { margin: 0 0 .4rem; }
       <li>The account widget shows whichever login was last saved locally, not the account the proxy is using.</li>
     </ul>
     <p>CLIProxyAPI still has all of this information. cpa-statusline reads it and hands it to ccstatusline,
-      which comes bundled. If you already use ccstatusline, your layout keeps working; if not, you get a
-      ready-made one.</p>
+      so your existing layout keeps working.</p>
   </section>
 
   <section aria-labelledby="install">
     <h2 id="install">Install</h2>
     <p>You need Node.js 22 or newer, and CLIProxyAPI with the Management API enabled
       (<code>management.secret-key</code> set in <code>config.yaml</code>) and at least one Claude account.</p>
-    <div class="cards">
-      <div class="card">
-        <h3>ccstatusline is included</h3>
-        <p>cpa-statusline gets the numbers; ccstatusline draws the status line. It installs with this package, so
-          there is nothing else to install. An existing ccstatusline install isn't used or changed.</p>
-      </div>
-      <div class="card">
-        <h3>Only behind CLIProxyAPI</h3>
-        <p>Every number comes from CLIProxyAPI. If Claude Code talks to Anthropic directly, ccstatusline on its own
-          already shows all of this.</p>
-      </div>
-    </div>
 
     <h3>Global install <span class="tag">recommended</span></h3>
     <p>Claude Code runs the status line command on every repaint, so it should start fast.</p>
