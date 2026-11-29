@@ -95,30 +95,14 @@ export function writeMaterializedSettings(dir, settings, values) {
     return file;
 }
 
-/** A sensible layout for people without an existing ccstatusline config. */
+const DEFAULT_LAYOUT = JSON.parse(fs.readFileSync(new URL('./default-layout.json', import.meta.url), 'utf8'));
+
+/**
+ * The layout for people without an existing ccstatusline config: a complete ccstatusline
+ * settings file (widgets plus display settings), kept in default-layout.json.
+ */
 export function defaultLayout() {
-    let n = 0;
-    const id = () => `cpa-${++n}`;
-    const sep = () => ({ id: id(), type: 'separator' });
-    return {
-        version: 4,
-        lines: [
-            [{ id: id(), type: 'model', color: 'magenta' }, sep(),
-                { id: id(), type: 'thinking-effort', color: 'white' }, sep(),
-                { id: id(), type: 'context-bar', color: 'brightBlack' }, sep(),
-                { id: id(), type: 'session-name', color: 'cyan' }],
-            [{ id: id(), type: 'current-working-dir', color: 'brightGreen' }, sep(),
-                { id: id(), type: 'git-branch', color: 'cyan' }, sep(),
-                placeholderWidget(id(), 'account', 'blue'), sep(),
-                placeholderWidget(id(), 'overage', 'green')],
-            [{ id: id(), type: 'reset-timer', color: 'brightCyan' }, sep(),
-                { id: id(), type: 'session-usage', color: 'brightMagenta' }, sep(),
-                { id: id(), type: 'weekly-reset-timer', color: 'yellow' }, sep(),
-                { id: id(), type: 'weekly-usage', color: 'brightYellow' }, sep(),
-                { id: id(), type: 'session-cost', color: 'green' }],
-            [placeholderWidget(id(), 'pool', 'brightBlack')]
-        ]
-    };
+    return structuredClone(DEFAULT_LAYOUT);
 }
 
 /**

@@ -1,0 +1,153 @@
+{
+  "version": 4,
+  "lines": [
+    [
+      {
+        "id": "cpa-1",
+        "type": "model",
+        "color": "magenta"
+      },
+      {
+        "id": "cpa-2",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-3",
+        "type": "thinking-effort",
+        "color": "white",
+        "dim": "parens"
+      },
+      {
+        "id": "cpa-4",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-5",
+        "type": "context-bar",
+        "color": "brightBlack"
+      },
+      {
+        "id": "cpa-6",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-7",
+        "type": "session-name",
+        "color": "cyan",
+        "dim": "parens"
+      }
+    ],
+    [
+      {
+        "id": "cpa-8",
+        "type": "current-working-dir",
+        "color": "brightGreen",
+        "dim": true
+      },
+      {
+        "id": "cpa-9",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-10",
+        "type": "git-branch",
+        "color": "cyan"
+      },
+      {
+        "id": "cpa-11",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-12",
+        "type": "custom-text",
+        "customText": "{{cpa:account}}",
+        "color": "blue"
+      },
+      {
+        "id": "cpa-13",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-14",
+        "type": "custom-text",
+        "customText": "{{cpa:overage}}",
+        "color": "green"
+      }
+    ],
+    [
+      {
+        "id": "cpa-15",
+        "type": "reset-timer",
+        "color": "brightCyan"
+      },
+      {
+        "id": "cpa-16",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-17",
+        "type": "session-usage",
+        "color": "brightMagenta",
+        "dim": "parens"
+      },
+      {
+        "id": "cpa-18",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-19",
+        "type": "weekly-reset-timer",
+        "color": "yellow"
+      },
+      {
+        "id": "cpa-20",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-21",
+        "type": "weekly-usage",
+        "color": "brightYellow",
+        "dim": true
+      },
+      {
+        "id": "cpa-22",
+        "type": "separator"
+      },
+      {
+        "id": "cpa-23",
+        "type": "session-cost",
+        "color": "green",
+        "dim": "parens"
+      }
+    ],
+    [
+      {
+        "id": "cpa-24",
+        "type": "custom-text",
+        "customText": "{{cpa:pool}}",
+        "color": "brightBlack"
+      }
+    ]
+  ],
+  "flexMode": "full-minus-40",
+  "compactThreshold": 60,
+  "colorLevel": 2,
+  "defaultPaddingSide": "both",
+  "inheritSeparatorColors": false,
+  "globalBold": false,
+  "gitCacheTtlSeconds": 5,
+  "minimalistMode": false,
+  "powerline": {
+    "enabled": false,
+    "separators": [
+      ""
+    ],
+    "separatorInvertBackground": [
+      false
+    ],
+    "startCaps": [],
+    "endCaps": [],
+    "autoAlign": false,
+    "continueThemeAcrossLines": false
+  }
+}

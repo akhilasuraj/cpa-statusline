@@ -116,6 +116,14 @@ describe('convertLayout', () => {
         for (const p of ['account', 'overage', 'pool']) assert.ok(json.includes(`{{cpa:${p}}}`));
         assert.ok(json.includes('"session-name"'));
     });
+
+    it('ships a complete ccstatusline settings file and hands out copies', () => {
+        const layout = defaultLayout();
+        assert.equal(layout.flexMode, 'full-minus-40');
+        assert.equal(layout.powerline.enabled, false);
+        layout.lines.length = 0;
+        assert.equal(defaultLayout().lines.length, 4);
+    });
 });
 
 describe('cacheDir', () => {
